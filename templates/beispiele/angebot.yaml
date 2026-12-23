@@ -1,0 +1,11 @@
+title: Angebot
+description: Angebot mit Positionen, Summen und Mehrwertsteuer als Excel-Datei.
+usage: Einzelpreise netto als Zahl eintragen. Summen und Steuer rechnet die Vorlage selbst.
+placeholders:
+  angebot.nummer: Angebotsnummer
+  angebot.datum: Datum im Format 2026-01-31
+  angebot.gueltig_bis: Datum im Format 2026-01-31
+  kunde.name: Firma des Kunden
+  kunde.ort: PLZ und Ort
+  positionen: Liste mit leistung, menge, einheit und einzelpreis
+  hinweis: Freier Text unter dem Angebot, darf leer sein

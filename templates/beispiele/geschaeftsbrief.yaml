@@ -1,0 +1,12 @@
+title: Geschäftsbrief
+description: Brief mit Briefkopf, Anschrift, Betreff und Unterschrift.
+usage: Den Brieftext ohne Anrede und Grußformel als content übergeben.
+placeholders:
+  empfaenger.name: Name oder Firma
+  empfaenger.strasse: Straße und Hausnummer
+  empfaenger.plz_ort: PLZ und Ort
+  ort: Ort des Absenders
+  datum: Datum, ausgeschrieben
+  betreff: Betreffzeile
+  anrede: Anrede ohne Komma, zum Beispiel Sehr geehrte Frau Müller
+  absender: Name unter der Grußformel
