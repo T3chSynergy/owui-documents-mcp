@@ -24,6 +24,7 @@ from markdown_it.token import Token
 
 from .docx_read import all_text_roots, control_name
 from .errors import DocumentError
+from .package import update_properties
 from .placeholders import Values, as_text, replace_literals, substitute, tokens
 
 _MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
@@ -302,8 +303,7 @@ class DocxWriter:
         return number
 
     def save(self, title: str | None = None) -> bytes:
-        if title:
-            self.doc.core_properties.title = title[:255]
+        update_properties(self.doc.core_properties, title, self.is_blank)
         buffer = io.BytesIO()
         self.doc.save(buffer)
         return buffer.getvalue()
@@ -693,7 +693,6 @@ def _simple_field(paragraph: Paragraph, instruction: str) -> None:
 def _blank(language: str):
     """A plain, modern A4 document for requests without a template."""
     doc = docx.Document()
-    doc.core_properties.author = doc.core_properties.comments = ""
     section = doc.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)
     section.left_margin = section.right_margin = Cm(2.5)

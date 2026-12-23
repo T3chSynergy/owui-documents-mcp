@@ -43,6 +43,9 @@ async def test_slides_use_layouts_and_native_objects(user, owui):
     )
     assert "warnings" not in answer
     pres = load(file)
+    about = pres.core_properties
+    assert (about.title, about.author, about.last_modified_by, about.comments) == ("Start", "", "", "")
+    assert about.created.year > 2013
     layouts = [slide.slide_layout.name for slide in pres.slides]
     assert layouts == ["Title Slide", "Title and Content", "Two Content", "Two Content"]
     body = pres.slides[1].placeholders[1].text_frame

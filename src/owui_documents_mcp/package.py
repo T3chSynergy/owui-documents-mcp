@@ -11,6 +11,8 @@ import posixpath
 import re
 import zipfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
 
 from lxml import etree
 
@@ -241,6 +243,17 @@ class Package:
             return None
         found = self.related("", "officeDocument")
         return found[0] if found and found[0] in self else None
+
+
+def update_properties(properties: Any, title: str | None, is_new: bool) -> None:
+    """Set the file properties. The blank files of the libraries carry their own author and dates from 2013."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    if title:
+        properties.title = title[:255]
+    if is_new:
+        properties.author = properties.last_modified_by = properties.comments = ""
+        properties.created = now
+    properties.modified = now
 
 
 def without_macros(file: OfficeFile) -> OfficeFile:

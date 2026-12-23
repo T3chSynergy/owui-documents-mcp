@@ -22,6 +22,7 @@ from pptx.util import Emu, Inches, Pt
 
 from .errors import DocumentError
 from .models import SlideChart, SlideInput
+from .package import update_properties
 from .placeholders import Values, as_text, replace_literals, substitute, tokens
 from .pptx_read import placeholder_type
 
@@ -481,8 +482,7 @@ class PptxWriter:
                 slide.shapes._spTree.append(node)
 
     def save(self, title: str | None = None) -> bytes:
-        if title:
-            self.pres.core_properties.title = title[:255]
+        update_properties(self.pres.core_properties, title, self.is_blank)
         buffer = io.BytesIO()
         self.pres.save(buffer)
         return buffer.getvalue()
