@@ -1,0 +1,254 @@
+using System.Text.Json.Nodes;
+using OwuiDocumentsMcp.Excel;
+using OwuiDocumentsMcp.Office;
+using OwuiDocumentsMcp.PowerPoint;
+using OwuiDocumentsMcp.Templates;
+using OwuiDocumentsMcp.Tools;
+using OwuiDocumentsMcp.Word;
+
+namespace OwuiDocumentsMcp;
+
+/// <summary>Die Datei, von der ein neues Dokument ausgeht. Template ist gesetzt, wenn sie aus dem Vorlagenordner kommt.</summary>
+internal sealed record Source(OfficeFile File, Template? Template = null);
+
+/// <summary>Eine fertige Datei mit Hinweisen für das Sprachmodell.</summary>
+internal sealed class DocumentResult(byte[] data)
+{
+    public byte[] Data => data;
+
+    public JsonObject Details { get; } = [];
+
+    public void Note(string key, IEnumerable<string> texts)
+    {
+        var list = new JsonArray([.. texts.Select(text => (JsonNode)text)]);
+        if (list.Count > 0)
+        {
+            Details[key] = list;
+        }
+    }
+}
+
+/// <summary>Was die Werkzeuge mit dem Inhalt einer Datei tun. Kennt weder Netzwerk noch MCP.</summary>
+internal static class DocumentService
+{
+    // Lesen
+
+    public static string Inspect(Source source, int limit)
+    {
+        var text = source.File.Kind switch
+        {
+            OfficeKind.Xlsx => new WorkbookView(WorkbookContent.Load(source.File)).Overview(),
+            OfficeKind.Docx => new WordView(source.File).Overview(),
+            _ => new PresentationView(source.File).Overview(),
+        };
+        text = source.Template is { } template ? string.Join('\n', [.. Describe(template), "", text]) : text;
+        return text.Length <= limit ? text : text[..limit] + "\n[Cut. Read the parts with the read tools.]";
+    }
+
+    public static IEnumerable<string> Describe(Template template)
+    {
+        yield return $"Template {template.Name} ({template.Kind.Extension()}){(template.Title.Length > 0 ? $": {template.Title}" : "")}";
+        if (template.Description.Length > 0)
+        {
+            yield return $"  {template.Description}";
+        }
+
+        if (template.Usage.Length > 0)
+        {
+            yield return $"  Usage: {template.Usage}";
+        }
+
+        if (template.Placeholders.Count > 0)
+        {
+            yield return "  Values to provide:";
+            foreach (var (name, meaning) in template.Placeholders)
+            {
+                yield return $"    {name}: {meaning}";
+            }
+        }
+    }
+
+    public static string ReadXlsx(OfficeFile file, ReadXlsxInput input, int limit) =>
+        new WorkbookView(WorkbookContent.Load(Expect(file, OfficeKind.Xlsx, "read"))).Read(input.Sheet, input.Range, input.ShowFormats, limit);
+
+    public static string ReadDocx(OfficeFile file, ReadDocxInput input, int limit) =>
+        new WordView(Expect(file, OfficeKind.Docx, "read")).Read(input.StartBlock, input.BlockCount, limit);
+
+    public static string ReadPptx(OfficeFile file, ReadPptxInput input, int limit) =>
+        new PresentationView(Expect(file, OfficeKind.Pptx, "read")).Read(input.Slides, limit);
+
+    private static OfficeFile Expect(OfficeFile file, OfficeKind kind, string verb) =>
+        file.Kind == kind
+            ? file
+            : throw new DocumentException($"{file.Name} is a {file.Kind.Title()}. Use {verb}_{file.Kind.Extension()} for it.");
+
+    // Erstellen
+
+    /// <summary>
+    /// Ob der Inhalt der Ausgangsdatei bleibt. Hochgeladene Dateien werden meist bearbeitet und bleiben vollständig.
+    /// Vorlagen vom Server sind Muster: Ohne Platzhalter ist ihr Inhalt nur Beispieltext.
+    /// </summary>
+    private static bool Keeps(Source source, bool? asked, bool hasPlaceholders) =>
+        asked ?? (source.Template is null || (source.Template.KeepContent ?? hasPlaceholders));
+
+    private static Package Prepare(Source source, OfficeKind kind)
+    {
+        var package = Expect(source.File, kind, "create").Package;
+        package.RemoveMacros();
+        return package;
+    }
+
+    private static void ReportFilling(DocumentResult result, Values values, Dictionary<string, int> replaced)
+    {
+        result.Note("placeholders_without_value", values.Unfilled);
+        result.Note("values_without_placeholder", values.Unused);
+        result.Note("text_not_found", replaced.Where(entry => entry.Value == 0).Select(entry => entry.Key));
+    }
+
+    private static void ExpectSource(Source? source, bool isNeeded, string message)
+    {
+        if (source is null && isNeeded)
+        {
+            throw new DocumentException(message);
+        }
+    }
+
+    public static DocumentResult CreateDocx(CreateDocxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
+    {
+        var hasContent = !string.IsNullOrWhiteSpace(input.Content);
+        if (!hasContent && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        {
+            throw new DocumentException("Pass `content` as Markdown, or `values` or `replace` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language);
+        var values = new Values(input.Values);
+        var notes = new List<string>();
+        var (keeps, marker) = (true, false);
+        if (source is not null)
+        {
+            var (tokens, controls) = editor.Parts.Fillable();
+            keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
+            var hadContent = editor.HasContent;
+            if (!keeps && (hasContent || input.KeepTemplateContent == false))
+            {
+                editor.Clear();
+                if (hadContent)
+                {
+                    notes.Add("The body of the template was replaced. keep_template_content=true keeps it.");
+                }
+            }
+
+            marker = hasContent && editor.HasMarker("content");
+            if (keeps && hasContent && hadContent && !marker)
+            {
+                notes.Add("The new content follows after the existing one. keep_template_content=false replaces it.");
+            }
+
+            if (marker)
+            {
+                values.Set("content", input.Content);
+            }
+
+            editor.Fill(values, marker ? "content" : null);
+        }
+
+        var replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+        if (hasContent && !marker)
+        {
+            editor.Append(input.Content!, wholeDocument: source is null || !keeps);
+        }
+
+        var result = new DocumentResult(editor.Save(input.Title));
+        ReportFilling(result, values, replaced);
+        result.Note("notes", notes);
+        result.Note("warnings", editor.Warnings.Distinct());
+        return result;
+    }
+
+    public static DocumentResult CreateXlsx(CreateXlsxInput input, Source? source)
+    {
+        if (input.Sheets is not { Count: > 0 } && (source is null || input.Values is not { Count: > 0 }))
+        {
+            throw new DocumentException(source is null && input.Values is { Count: > 0 }
+                ? "`values` needs a `template` with {{placeholders}}. Put cell contents into `sheets`."
+                : "Pass `sheets`, or `values` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 }, "`values` needs a `template` with {{placeholders}}. Put cell contents into `sheets`.");
+        var book = new WorkbookEditor(source is null ? null : Prepare(source, OfficeKind.Xlsx));
+        var values = new Values(input.Values);
+        if (source is not null)
+        {
+            book.Fill(values);
+        }
+
+        book.Apply(input.Sheets ?? []);
+        var (errors, notes) = (new List<string>(), new List<string>());
+        if (book.FormulaCells().Any())
+        {
+            book.ForgetResults();
+            if (book.ReachesOutside())
+            {
+                notes.Add("The formulas use other files or services, so results appear once Excel opens the file.");
+            }
+            else
+            {
+                (errors, var open) = Calculator.Run(book);
+                if (open > 0)
+                {
+                    notes.Add($"{open} formulas were not calculated here. Excel calculates them when it opens the file.");
+                }
+            }
+        }
+
+        var result = new DocumentResult(book.Save());
+        ReportFilling(result, values, []);
+        result.Note("formula_errors", errors.Take(30));
+        result.Note("notes", notes);
+        result.Note("warnings", book.Warnings.Distinct().Take(20));
+        return result;
+    }
+
+    public static DocumentResult CreatePptx(CreatePptxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
+    {
+        var hasSlides = input.Slides is { Count: > 0 };
+        if (!hasSlides && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        {
+            throw new DocumentException("Pass `slides`, or `values` or `replace` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language);
+        var values = new Values(input.Values);
+        var notes = new List<string>();
+        Dictionary<string, int> replaced = [];
+        if (source is not null)
+        {
+            var existing = editor.SlideCount;
+            if (!Keeps(source, input.KeepTemplateSlides, editor.HasPlaceholders) && (hasSlides || input.KeepTemplateSlides == false))
+            {
+                editor.Clear();
+                if (existing > 0)
+                {
+                    notes.Add($"The {existing} slides of the template were left out. keep_template_slides=true keeps them.");
+                }
+            }
+            else if (existing > 0 && hasSlides)
+            {
+                notes.Add($"The new slides follow after the {existing} existing ones. keep_template_slides=false drops those.");
+            }
+
+            editor.Fill(values);
+            replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+        }
+
+        input.Slides?.ForEach(editor.Add);
+        var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? input.Slides?[0].Title : null)));
+        ReportFilling(result, values, replaced);
+        result.Note("notes", notes);
+        result.Note("warnings", editor.Warnings.Distinct());
+        return result;
+    }
+}

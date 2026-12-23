@@ -1,7 +1,26 @@
-__pycache__/
-*.py[cod]
-.venv/
-.pytest_cache/
-.ruff_cache/
-dist/
+# Lokale Konfiguration und Geheimnisse – niemals einchecken
 .env
+.env.*
+*.local.json
+secrets/
+appsettings.Production.json
+
+# Logs
+logs/
+*.log
+
+# .NET
+bin/
+obj/
+*.user
+TestResults/
+publish/
+
+# Editoren / Betriebssysteme
+.vs/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

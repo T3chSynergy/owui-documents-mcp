@@ -1,0 +1,56 @@
+using System.Xml.Linq;
+using OwuiDocumentsMcp.Office;
+
+namespace OwuiDocumentsMcp.Word;
+
+/// <summary>Die Teile eines Word-Dokuments, die Lesen und Schreiben gemeinsam brauchen.</summary>
+internal sealed class WordParts
+{
+    public WordParts(Package package)
+    {
+        Package = package;
+        Main = package.MainPart()!;
+        Body = package.Tree(Main).Element(Ns.W + "body") ?? throw new DocumentException("The Word document has no content.");
+        Styles = new WordStyles(Part("styles"));
+    }
+
+    public Package Package { get; }
+
+    public string Main { get; }
+
+    public XElement Body { get; }
+
+    public WordStyles Styles { get; }
+
+    public XElement? Part(string kind) => Package.Related(Main, kind).FirstOrDefault() is { } part ? Package.Tree(part) : null;
+
+    /// <summary>Textkörper, Kopf- und Fußzeilen: die Teile, in denen Platzhalter gefüllt werden.</summary>
+    public IEnumerable<(string Part, XElement Root)> TextRoots() =>
+        Package.Related(Main, "header").Concat(Package.Related(Main, "footer")).Distinct()
+            .Select(part => (part, Package.Tree(part))).Prepend((Main, Body));
+
+    /// <summary>Textknoten dieses Absatzes, ohne die von Textfeldern, die in ihm verankert sind.</summary>
+    public static List<XElement> OwnTextNodes(XElement paragraph) =>
+        [.. paragraph.Descendants(Ns.W + "t").Where(node => node.Ancestors(Ns.W + "p").First() == paragraph)];
+
+    public static string PlainText(XElement paragraph) => paragraph.Descendants(Ns.W + "t").TextOf();
+
+    /// <summary>Kennung oder Titel, unter dem ein Inhaltssteuerelement gefüllt werden kann.</summary>
+    public static string? ControlName(XElement control)
+    {
+        var properties = control.Element(Ns.W + "sdtPr");
+        return new[] { "tag", "alias" }.Select(name => properties?.Element(Ns.W + name)?.Get(Ns.W + "val"))
+            .FirstOrDefault(name => !string.IsNullOrEmpty(name));
+    }
+
+    /// <summary>Was das Dokument zum Füllen anbietet: {{Platzhalter}} und Inhaltssteuerelemente.</summary>
+    public (List<string> Tokens, List<string> Controls) Fillable()
+    {
+        var roots = TextRoots().Select(entry => entry.Root).ToList();
+        var tokens = roots.SelectMany(root => root.Descendants(Ns.W + "p")).SelectMany(p => Placeholders.Tokens(OwnTextNodes(p).TextOf()));
+        var controls = roots.SelectMany(root => root.Descendants(Ns.W + "sdt"))
+            .Where(control => control.Element(Ns.W + "sdtPr")?.Element(Ns.W + "docPartObj") is null)
+            .Select(ControlName).OfType<string>();
+        return ([.. tokens.Distinct()], [.. controls.Distinct()]);
+    }
+}

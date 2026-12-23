@@ -1,0 +1,131 @@
+using System.ComponentModel;
+
+namespace OwuiDocumentsMcp.Tools;
+
+// Die Argumente der acht Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
+
+internal sealed class ListTemplatesInput;
+
+internal sealed class InspectDocumentInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+}
+
+internal sealed class ReadXlsxInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+
+    [Description("Sheet name. The first sheet if left out")]
+    public string? Sheet { get; init; }
+
+    [Description("Cells such as A1:F50 or columns such as B:D. Everything if left out")]
+    public string? Range { get; init; }
+
+    [Description("Also show number formats, colors and bold")]
+    public bool ShowFormats { get; init; }
+}
+
+internal sealed class ReadDocxInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+
+    [Description("Number of the first block, see the outline")]
+    public int StartBlock { get; init; } = 1;
+
+    [Description("How many blocks. To the end if left out")]
+    public int? BlockCount { get; init; }
+}
+
+internal sealed class ReadPptxInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+
+    [Description("Such as '3' or '2-5'. All if left out")]
+    public string? Slides { get; init; }
+}
+
+internal sealed class CreateDocxInput
+{
+    [Description(Describe.FileName)]
+    public required string Filename { get; init; }
+
+    [Description("The text as Markdown: headings, lists, tables, **bold**, links, quotes, code, images as ![description](file id). "
+        + "[[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. One '# ' at the start is the document title")]
+    public string? Content { get; init; }
+
+    [Description(Describe.Template)]
+    public string? Template { get; init; }
+
+    [AnyValue]
+    [Description(Describe.Values)]
+    public Dictionary<string, object?>? Values { get; init; }
+
+    [Description(Describe.Replace)]
+    public Dictionary<string, string>? Replace { get; init; }
+
+    [Description("Keep the existing text of the template. Decided automatically if left out")]
+    public bool? KeepTemplateContent { get; init; }
+
+    [Description("Title in the file properties")]
+    public string? Title { get; init; }
+}
+
+internal sealed class CreateXlsxInput
+{
+    [Description(Describe.FileName)]
+    public required string Filename { get; init; }
+
+    [Description("Sheets to add, or cells to change in sheets of the template")]
+    public List<SheetInput>? Sheets { get; init; }
+
+    [Description(Describe.Template)]
+    public string? Template { get; init; }
+
+    [AnyValue]
+    [Description(Describe.Values)]
+    public Dictionary<string, object?>? Values { get; init; }
+}
+
+internal sealed class CreatePptxInput
+{
+    [Description(Describe.FileName)]
+    public required string Filename { get; init; }
+
+    [Description("New slides in order")]
+    public List<SlideInput>? Slides { get; init; }
+
+    [Description(Describe.Template)]
+    public string? Template { get; init; }
+
+    [AnyValue]
+    [Description(Describe.Values)]
+    public Dictionary<string, object?>? Values { get; init; }
+
+    [Description(Describe.Replace)]
+    public Dictionary<string, string>? Replace { get; init; }
+
+    [Description("Keep the existing slides of the template. Decided automatically if left out")]
+    public bool? KeepTemplateSlides { get; init; }
+
+    [Description("Title in the file properties")]
+    public string? Title { get; init; }
+}
+
+/// <summary>Beschreibungen, die mehrere Werkzeuge teilen.</summary>
+internal static class Describe
+{
+    public const string File = "Id of an uploaded or created file, or the name of a template from list_templates";
+
+    public const string FileName = "Name of the new file, e.g. 'Angebot Müller'";
+
+    public const string Template = "Template name from list_templates, or the id of a file to fill, extend or edit";
+
+    public const string Values = "Values for the {{placeholders}} and content controls of the template, e.g. {'customer': {'name': 'ACME'}, "
+        + "'items': [{'name': 'A', 'price': 10}]}. A list of objects repeats the table row that holds {{items.name}}";
+
+    public const string Replace = "Exact text to replace in the template file, e.g. {'old wording': 'new wording'}";
+}

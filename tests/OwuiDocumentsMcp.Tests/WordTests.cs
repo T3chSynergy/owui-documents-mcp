@@ -1,0 +1,187 @@
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using OwuiDocumentsMcp.Office;
+
+namespace OwuiDocumentsMcp.Tests;
+
+public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixture>
+{
+    private static readonly XNamespace W = Ns.W;
+
+    private const string Report = """
+        # Bericht
+
+        [[TOC]]
+
+        ## Teil eins
+
+        Text mit **fett**, *kursiv*, ~~weg~~, `code` und [Link](https://example.com).
+
+        - a
+          - b
+        - c
+
+        1. eins
+        2. zwei
+
+        Dazwischen.
+
+        1. wieder eins
+
+        | Name | Zahl |
+        |---|---:|
+        | x | 1 |
+
+        > Zitat
+
+        ```
+        Zeile 1
+        ```
+
+        [[PAGEBREAK]]
+
+        ### Unterteil
+        """;
+
+    private static XElement Body(byte[] data) => Package.Load(data).Tree("word/document.xml").Element(W + "body")!;
+
+    private static string[] Texts(byte[] data) => [.. Body(data).Elements(W + "p").Select(p => p.Descendants(W + "t").TextOf())];
+
+    [Fact]
+    public async Task Markdown_becomes_real_word_structure()
+    {
+        var (answer, data) = await server.CreateAsync("create_docx", new { filename = "Bericht", content = Report, title = "T" });
+        var text = await server.ReadAsync("read_docx", new { file = (string)answer["file_id"]! });
+        string[] expected =
+        [
+            "(Title) Bericht", "(Heading 1) # Teil eins", "**fett**, *kursiv*", "[Link](https://example.com)", "(Heading 2) ## Unterteil",
+            "(List Bullet, bullet level 1) a", "(List Bullet 2, bullet level 1) b", "| x | 1 |", "(Quote) Zitat",
+        ];
+        Assert.All(expected, part => Assert.Contains(part, text, StringComparison.Ordinal));
+
+        var body = Body(data);
+        Assert.Contains("TOC \\o \"1-3\"", body.Descendants(W + "instrText").TextOf(), StringComparison.Ordinal);
+        Assert.Contains(body.Descendants(W + "br"), node => node.Get(W + "type") == "page");
+        Assert.NotNull(body.Descendants(W + "tblHeader").FirstOrDefault());
+        var numbers = body.Elements(W + "p").Where(p => p.Descendants(W + "t").TextOf() is "eins" or "zwei" or "wieder eins")
+            .Select(p => p.Descendants(W + "numId").Single().Get(W + "val")).ToList();
+        Assert.Equal(numbers[0], numbers[1]);
+        Assert.NotEqual(numbers[1], numbers[2]); // Die zweite Liste beginnt wieder bei 1.
+        Assert.Equal("T", Package.Load(data).Tree("docProps/core.xml").Element(Ns.Dc + "title")?.Value);
+    }
+
+    [Fact]
+    public async Task Images_fit_the_page()
+    {
+        var image = server.OpenWebUi.Put("a", "b.png", ServerFixture.Picture(3000, 1000));
+        var (_, data) = await server.CreateAsync("create_docx", new { filename = "x", content = $"![Logo]({image})" });
+        var size = Body(data).Descendants(Ns.Wp + "extent").Single();
+        Assert.Equal(16.0, size.Long("cx") / 360_000.0, 1);
+        Assert.Equal(3.0, size.Long("cx") / (double)size.Long("cy"), 2);
+        Assert.Equal("Logo", Body(data).Descendants(Ns.Wp + "docPr").Single().Get("descr"));
+        await server.RefuseAsync("create_docx", new { filename = "x", content = "![x](http://169.254.169.254/latest)" }, "web cannot be loaded");
+    }
+
+    private static byte[] Template() => ServerFixture.Word("""
+        <w:sdt><w:sdtPr><w:alias w:val="Betreff"/><w:showingPlcHdr/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Klicken Sie hier</w:t></w:r></w:p></w:sdtContent></w:sdt>
+        <w:p><w:r><w:t>Hallo {{ku</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>nde.na</w:t></w:r><w:r><w:t>me}}, willkommen.</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr><w:r><w:t>{{content}}</w:t></w:r></w:p>
+        <w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+          <w:tr><w:tc><w:p><w:r><w:t>Pos</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc></w:tr>
+          <w:tr><w:tc><w:p><w:r><w:t>{{items.#}}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{{items.name}}</w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl>
+        <w:p><w:r><w:t>{{adresse}} Ende</w:t></w:r></w:p>
+        """, package =>
+        {
+            package.Add(
+                "word/header1.xml",
+                Xml.Parse($$$"""<w:hdr xmlns:w="{{{Ns.W}}}"><w:p><w:r><w:t>Kopf {{nr}}</w:t></w:r></w:p></w:hdr>"""),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml");
+            package.Tree("word/document.xml").Descendants(W + "sectPr").Last().AddFirst(new XElement(
+                W + "headerReference", new XAttribute(W + "type", "default"), new XAttribute(Ns.R + "id", package.Relate("word/document.xml", "header", "word/header1.xml"))));
+        });
+
+    [Fact]
+    public async Task Template_is_filled()
+    {
+        var file = server.OpenWebUi.Put("a", "v.docx", Template());
+        var overview = await server.ReadAsync("inspect_document", new { file });
+        Assert.Contains("{{kunde.name}}", overview, StringComparison.Ordinal);
+        Assert.Contains("Content controls (fill them through `values`): Betreff", overview, StringComparison.Ordinal);
+
+        var (answer, data) = await server.CreateAsync("create_docx", JsonNode.Parse($$"""
+            {
+              "filename": "x", "template": "{{file}}", "content": "Erster Absatz\n\n- Punkt",
+              "values": {
+                "kunde": {"name": "Müller"}, "nr": 7, "betreff": "Angebot", "adresse": "Weg 1\nOrt",
+                "items": [{"name": "A"}, {"name": "B"}]
+              },
+              "replace": {"willkommen": "guten Tag", "gibt es nicht": "x"}
+            }
+            """)!);
+        Assert.Equal("gibt es nicht", (string?)Assert.Single(answer["text_not_found"]!.AsArray()));
+        Assert.Null(answer["placeholders_without_value"]);
+        Assert.Null(answer["values_without_placeholder"]);
+        var text = await server.ReadAsync("read_docx", new { file = (string)answer["file_id"]! });
+        string[] expected =
+        [
+            "(content control Betreff)\n[1] (Normal) Angebot", "Hallo Müller, guten Tag.",
+            "(Body Text) Erster Absatz", // Übernimmt die Formatvorlage des Absatzes mit {{content}}.
+            "(List Bullet, bullet level 1) Punkt", "| Pos | Name |\n| 1 | A |\n| 2 | B |", "Weg 1\nOrt Ende",
+        ];
+        Assert.All(expected, part => Assert.Contains(part, text, StringComparison.Ordinal));
+        Assert.Equal("Kopf 7", Package.Load(data).Tree("word/header1.xml").Value);
+    }
+
+    [Fact]
+    public async Task Uploaded_file_is_extended_and_can_be_emptied()
+    {
+        var template = server.OpenWebUi.Put("a", "alt.docx", ServerFixture.Word("<w:p><w:r><w:t>Bestand</w:t></w:r></w:p>"));
+        var (answer, data) = await server.CreateAsync("create_docx", new { filename = "x", template, content = "Neu" });
+        Assert.Equal(["Bestand", "Neu"], Texts(data));
+        Assert.Contains("follows after", (string?)answer["notes"]![0], StringComparison.Ordinal);
+        (_, data) = await server.CreateAsync("create_docx", new { filename = "x", template, content = "Neu", keep_template_content = false });
+        Assert.Equal(["Neu"], Texts(data));
+    }
+
+    [Fact]
+    public async Task Reading_marks_what_is_not_plain_text()
+    {
+        var file = server.OpenWebUi.Put("a", "x.docx", ServerFixture.Word("""
+            <w:p><w:r><w:t xml:space="preserve">Alt </w:t></w:r><w:ins w:id="1" w:author="x"><w:r><w:t>neu</w:t></w:r></w:ins><w:del w:id="2" w:author="x"><w:r><w:delText>weg</w:delText></w:r></w:del></w:p>
+            <w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Kommentiert</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Kapitel</w:t></w:r></w:p>
+            <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1"/><w:gridCol w:w="1"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>breit</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            """, package =>
+            {
+                package.Add(
+                    "word/comments.xml",
+                    Xml.Parse($"""<w:comments xmlns:w="{Ns.W}"><w:comment w:id="0" w:author="Eva"><w:p><w:r><w:t>Stimmt das?</w:t></w:r></w:p></w:comment></w:comments>"""),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml");
+                package.Relate("word/document.xml", "comments", "word/comments.xml");
+            }));
+        var text = await server.ReadAsync("read_docx", new { file });
+        Assert.All(["Alt [+neu+][-weg-]", "⟦comment 0: Kommentiert⟧", "| breit | < |"], part => Assert.Contains(part, text, StringComparison.Ordinal));
+        var overview = await server.ReadAsync("inspect_document", new { file });
+        Assert.All(["0 by Eva: Stimmt das?", "[3] Kapitel", "1 insertions"], part => Assert.Contains(part, overview, StringComparison.Ordinal));
+        Assert.Contains("[3] (Heading 1) # Kapitel", await server.ReadAsync("read_docx", new { file, start_block = 3, block_count = 1 }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Mistakes_are_explained()
+    {
+        await server.RefuseAsync("create_docx", new { filename = "x", values = new { a = 1 } }, "need a `template`");
+        var file = server.OpenWebUi.Put("a", "x.docx", ServerFixture.Word("<w:p><w:r><w:t>{{a}}</w:t></w:r></w:p>"));
+        await server.RefuseAsync("create_docx", new { filename = "x", template = file, values = new { a = new { b = 1 } } }, "Address its fields");
+        await server.RefuseAsync("read_xlsx", new { file }, "Use read_docx");
+        await server.RefuseAsync("create_pptx", new { filename = "x", template = file, values = new { a = 1 } }, "Use create_docx");
+    }
+
+    [Fact]
+    public async Task Broken_characters_do_no_harm()
+    {
+        var (answer, _) = await server.CreateAsync("create_docx", new { filename = "x", content = "Steuer\u0001zeichen & <Klammern> 😀\n\n<b>fett</b> A<br>B" });
+        var text = await server.ReadAsync("read_docx", new { file = (string)answer["file_id"]! });
+        Assert.Contains("Steuerzeichen & <Klammern> 😀", text, StringComparison.Ordinal);
+    }
+}

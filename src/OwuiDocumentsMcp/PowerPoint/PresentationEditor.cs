@@ -1,0 +1,878 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Markdig.Syntax.Inlines;
+using OwuiDocumentsMcp.Excel;
+using OwuiDocumentsMcp.Office;
+using OwuiDocumentsMcp.Tools;
+
+namespace OwuiDocumentsMcp.PowerPoint;
+
+/// <summary>Erstellt Folien auf den Layouts einer Vorlage und füllt vorbereitete Folien.</summary>
+internal sealed partial class PresentationEditor
+{
+    private const string ContentTypes = "application/vnd.openxmlformats-officedocument.presentationml";
+    private const int EmuPerPoint = 12_700;
+
+    /// <summary>"Mittlere Formatvorlage 2 – Akzent 1", die Voreinstellung von PowerPoint für Tabellen.</summary>
+    private const string DefaultTableStyle = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
+
+    private static readonly string[] PresentationOrder =
+    [
+        "sldMasterIdLst", "notesMasterIdLst", "handoutMasterIdLst", "sldIdLst", "sldSz", "notesSz", "smartTags", "embeddedFontLst",
+        "custShowLst", "photoAlbum", "custDataLst", "kinsoku", "defaultTextStyle", "modifyVerifier", "extLst",
+    ];
+
+    private static readonly XNamespace A = Ns.A;
+    private static readonly XNamespace P = Ns.P;
+
+    private readonly Presentation _deck;
+    private readonly IReadOnlyDictionary<string, byte[]> _images;
+    private readonly string _language;
+    private readonly bool _isBlank;
+
+    public PresentationEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, string language = "de-DE")
+    {
+        _isBlank = package is null;
+        _deck = new Presentation(package ?? Package.Load(Resource.Read("blank.pptx")));
+        _images = images ?? new Dictionary<string, byte[]>();
+        _language = language;
+    }
+
+    private Package Package => _deck.Package;
+
+    public int SlideCount => _deck.Slides.Count;
+
+    public bool HasPlaceholders => _deck.Tokens().Count > 0;
+
+    public List<string> Warnings { get; } = [];
+
+    // Vorbereitete Folien
+
+    /// <summary>Entfernt alle Folien, behält aber Master, Layouts und Design.</summary>
+    public void Clear()
+    {
+        foreach (var slide in _deck.Slides)
+        {
+            Package.Unrelate(_deck.Main, slide);
+        }
+
+        // Abschnitte und zielgruppenorientierte Präsentationen zählen Folien auf, die es nicht mehr gibt.
+        _deck.Root.Elements().Where(node => node.Name.LocalName is "sldIdLst" or "custShowLst").ToList().ForEach(node => node.Remove());
+        Sections().Select(node => node.Parent!).ToList().ForEach(node => node.Remove());
+        Package.RemoveUnused();
+    }
+
+    private List<XElement> Sections() => [.. _deck.Root.Descendants().Where(node => node.Name.LocalName == "sectionLst")];
+
+    private IEnumerable<XElement> TextRoots() =>
+        _deck.Slides.SelectMany(slide => new[] { slide, _deck.NotesOf(slide) }).OfType<string>().Select(Package.Tree);
+
+    private static List<XElement> TextNodes(XElement paragraph) => [.. paragraph.Descendants(A + "t")];
+
+    public void Fill(Values values)
+    {
+        foreach (var root in TextRoots())
+        {
+            foreach (var row in root.Descendants(A + "tr").ToList())
+            {
+                RepeatRow(row, values);
+            }
+
+            foreach (var paragraph in root.Descendants(A + "p").ToList())
+            {
+                FillParagraph(paragraph, values, null);
+            }
+        }
+    }
+
+    private static void RepeatRow(XElement row, Values values)
+    {
+        var tokens = row.Descendants(A + "p").SelectMany(paragraph => Placeholders.Tokens(TextNodes(paragraph).TextOf()));
+        if (values.ListFor(tokens) is not var (name, entries))
+        {
+            return;
+        }
+
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var copy = new XElement(row);
+            copy.Elements(A + "extLst").Remove(); // Enthält eine Nummer, die eindeutig bleiben muss.
+            row.AddBeforeSelf(copy);
+            foreach (var paragraph in copy.Descendants(A + "p").ToList())
+            {
+                FillParagraph(paragraph, values, new RowItem(name, index, entries[index]));
+            }
+        }
+
+        row.Remove();
+    }
+
+    private static void FillParagraph(XElement paragraph, Values values, RowItem? item)
+    {
+        var nodes = TextNodes(paragraph);
+        var text = nodes.TextOf();
+        var tokens = Placeholders.Tokens(text);
+        if (tokens.Count == 0)
+        {
+            return;
+        }
+
+        if (tokens.Count == 1 && Placeholders.IsAlone(text) && values.TryFind(tokens[0], item, out var value)
+            && value is string lines && lines.Trim().Contains('\n', StringComparison.Ordinal))
+        {
+            Multiply(paragraph, SlideLine.Split(lines));
+        }
+        else if (Placeholders.Substitute(nodes, values, item))
+        {
+            nodes.ForEach(SplitLines);
+        }
+    }
+
+    /// <summary>Ein Absatz je Zeile, alle im Format des vorbereiteten.</summary>
+    private static void Multiply(XElement paragraph, List<SlideLine> lines)
+    {
+        foreach (var line in lines)
+        {
+            var copy = new XElement(paragraph);
+            var nodes = TextNodes(copy);
+            nodes[0].Value = Bold().Replace(line.Text, "$1");
+            nodes.Skip(1).ToList().ForEach(node => node.Parent!.Remove());
+            if (line.Level > 0)
+            {
+                var properties = Properties(copy);
+                properties.Set("lvl", Math.Min(properties.Int("lvl") + line.Level, 8));
+            }
+
+            paragraph.AddBeforeSelf(copy);
+        }
+
+        paragraph.Remove();
+    }
+
+    public Dictionary<string, int> Replace(IReadOnlyDictionary<string, string> replacements)
+    {
+        var counts = replacements.Keys.ToDictionary(key => key, _ => 0);
+        foreach (var paragraph in TextRoots().SelectMany(root => root.Descendants(A + "p")).ToList())
+        {
+            var nodes = TextNodes(paragraph);
+            if (Placeholders.ReplaceLiterals(nodes, replacements, counts))
+            {
+                nodes.ForEach(SplitLines);
+            }
+        }
+
+        return counts;
+    }
+
+    /// <summary>Ein Zeilenumbruch ist in PowerPoint ein Element zwischen zwei Textabschnitten.</summary>
+    private static void SplitLines(XElement node)
+    {
+        var text = Xml.Clean(node.Value);
+        var run = node.Parent!;
+        if (!text.Contains('\n', StringComparison.Ordinal) || run.Name != A + "r")
+        {
+            node.Value = text;
+            return;
+        }
+
+        foreach (var (index, piece) in text.Split('\n').Index())
+        {
+            if (index > 0)
+            {
+                run.AddBeforeSelf(new XElement(A + "br", run.Element(A + "rPr")));
+            }
+
+            var copy = new XElement(run);
+            copy.Element(A + "t")!.Value = piece;
+            run.AddBeforeSelf(copy);
+        }
+
+        run.Remove();
+    }
+
+    // Neue Folien
+
+    public void Add(SlideInput input)
+    {
+        var number = SlideCount + 1;
+        var parts = new List<string>();
+        void Part(bool isGiven, string name)
+        {
+            if (isGiven)
+            {
+                parts.Add(name);
+            }
+        }
+
+        Part(!string.IsNullOrWhiteSpace(input.Content), "content");
+        Part(!string.IsNullOrWhiteSpace(input.ContentRight), "content_right");
+        Part(input.Table is { Count: > 0 }, "table");
+        Part(input.Chart is not null, "chart");
+        Part(!string.IsNullOrWhiteSpace(input.Image), "image");
+        if (parts.Count > 2)
+        {
+            throw new DocumentException(
+                $"Slide {number} has {string.Join(", ", parts)}. A slide takes at most two of content, content_right, table, chart and image. "
+                + "Split it into several slides.");
+        }
+
+        var layout = ChooseLayout(input, parts.Count, number);
+        var slide = NewSlide(layout, number);
+        FillPlaceholders(slide, input.Placeholders);
+        FillTitle(slide, input.Title);
+        var slots = Slots(slide.Placeholders.Where(shape => !slide.Filled.Contains(shape)), layout);
+        FillSubtitle(slide, input.Subtitle, slots, parts.Count);
+
+        foreach (var (name, (shape, box)) in parts.Zip(Boxes(slide, slots, parts)))
+        {
+            switch (name)
+            {
+                case "content" or "content_right":
+                    var target = shape ?? TextBox(slide, box);
+                    Write(slide, target, SlideLine.Split((name == "content" ? input.Content : input.ContentRight)!));
+                    break;
+                case "table":
+                    AddTable(slide, box, input.Table!);
+                    break;
+                case "chart":
+                    AddChart(slide, box, input.Chart!);
+                    break;
+                default:
+                    AddImage(slide, box, input.Image!, input.Title ?? "");
+                    break;
+            }
+        }
+
+        slide.Placeholders.Where(shape => !slide.Filled.Contains(shape)).ToList().ForEach(shape => shape.Node.Remove());
+        AddFurniture(slide);
+        if (!string.IsNullOrWhiteSpace(input.Notes))
+        {
+            AddNotes(slide, input.Notes);
+        }
+    }
+
+    /// <summary>Eine Folie im Aufbau.</summary>
+    private sealed record NewSlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders)
+    {
+        /// <summary>Platzhalter mit Inhalt. Die übrigen verschwinden am Ende.</summary>
+        public HashSet<Shape> Filled { get; } = [];
+
+        public int NextId() => Tree.Descendants(P + "cNvPr").Select(node => node.Int("id")).Append(1).Max() + 1;
+    }
+
+    private static object[] TreeStart() =>
+    [
+        new XElement(P + "nvGrpSpPr", new XElement(P + "cNvPr", new XAttribute("id", 1), new XAttribute("name", "")), new XElement(P + "cNvGrpSpPr"), new XElement(P + "nvPr")),
+        new XElement(P + "grpSpPr"),
+    ];
+
+    private static XElement SlideRoot(string name, XElement tree) =>
+        new(
+            P + name,
+            new XAttribute(XNamespace.Xmlns + "a", A),
+            new XAttribute(XNamespace.Xmlns + "r", Ns.R),
+            new XAttribute(XNamespace.Xmlns + "p", P),
+            new XElement(P + "cSld", tree),
+            new XElement(P + "clrMapOvr", new XElement(A + "masterClrMapping")));
+
+    private NewSlideState NewSlide(Layout layout, int number)
+    {
+        var tree = new XElement(P + "spTree", TreeStart());
+        var placeholders = new List<Shape>();
+        foreach (var source in layout.Placeholders.Where(shape => !shape.IsFurniture))
+        {
+            var node = new XElement(
+                P + "sp",
+                new XElement(
+                    P + "nvSpPr",
+                    new XElement(P + "cNvPr", new XAttribute("id", placeholders.Count + 2), new XAttribute("name", source.Name)),
+                    new XElement(P + "cNvSpPr", new XElement(A + "spLocks", new XAttribute("noGrp", 1))),
+                    new XElement(P + "nvPr", new XElement(P + "ph", source.Placeholder!.Attributes().Where(a => a.Name.LocalName is "type" or "orient" or "sz" or "idx")))),
+                new XElement(P + "spPr"),
+                TakesText(source) ? EmptyText() : null);
+            tree.Add(node);
+            placeholders.Add(new Shape(node));
+        }
+
+        var part = Package.FreeName("ppt/slides/slide{0}.xml");
+        Package.Add(part, SlideRoot("sld", tree), ContentTypes + ".slide+xml");
+        Package.Relate(part, "slideLayout", layout.Part);
+
+        var list = _deck.Root.Ensure(P + "sldIdLst", PresentationOrder);
+        // Nummern von Folien beginnen laut Schema bei 256.
+        var id = list.Elements().Select(node => node.Long("id")).Append(255).Max() + 1;
+        _deck.Root.Declare("r", Ns.R);
+        list.Add(new XElement(P + "sldId", new XAttribute("id", id), new XAttribute(Ns.R + "id", Package.Relate(_deck.Main, "slide", part))));
+        if (Sections().FirstOrDefault()?.Elements().LastOrDefault() is { } section)
+        {
+            var space = section.Name.Namespace;
+            section.Ensure(space + "sldIdLst", ["sldIdLst", "extLst"]).Add(new XElement(space + "sldId", new XAttribute("id", id)));
+        }
+
+        return new NewSlideState(number, part, layout, tree, placeholders);
+    }
+
+    private static bool TakesText(Shape shape) => shape.Type is "title" or "ctrTitle" or "subTitle" or "body" or "obj";
+
+    private static XElement EmptyText() => new(P + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"), new XElement(A + "p"));
+
+    private Layout ChooseLayout(SlideInput input, int parts, int number)
+    {
+        var layouts = _deck.Layouts;
+        if (layouts.Count == 0)
+        {
+            throw new DocumentException("The template has no slide layouts.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.Layout))
+        {
+            var wanted = input.Layout.Trim();
+            return layouts.FirstOrDefault(layout => layout.Name.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase))
+                ?? throw new DocumentException(
+                    $"Slide {number}: there is no layout '{wanted}'. Layouts: {string.Join(", ", layouts.Select(layout => $"\"{layout.Name}\""))}");
+        }
+
+        Layout? ByType(params string[] types) =>
+            types.Select(type => layouts.FirstOrDefault(layout => layout.Type == type)).FirstOrDefault(layout => layout is not null);
+
+        Layout? BySlots(int count) =>
+            layouts.FirstOrDefault(layout => layout.Placeholders.Any(shape => shape.IsTitle) && Slots(layout.Placeholders, layout).Count == count);
+
+        return parts switch
+        {
+            0 => (number == 1 ? ByType("title", "secHead") : ByType("secHead", "title")) ?? BySlots(0) ?? layouts[0],
+            1 => ByType("obj", "tx") ?? BySlots(1) ?? ByType("titleOnly") ?? layouts[^1],
+            _ => ByType("twoObj") ?? BySlots(2) ?? ByType("titleOnly", "obj") ?? layouts[^1],
+        };
+    }
+
+    /// <summary>Platzhalter für den eigentlichen Inhalt, von links nach rechts. Kleine sind Beschriftungen.</summary>
+    private List<Shape> Slots(IEnumerable<Shape> placeholders, Layout layout)
+    {
+        var found = placeholders
+            .Where(shape => !shape.IsTitle && !shape.IsFurniture && shape.Type != "subTitle" && shape.Placeholder!.Get("orient") != "vert")
+            .Select(shape => (Shape: shape, Box: _deck.Position(shape, layout))).ToList();
+        var largest = found.Select(entry => (double)entry.Box.Width * entry.Box.Height).DefaultIfEmpty().Max();
+        return
+        [
+            .. found.Where(entry => (double)entry.Box.Width * entry.Box.Height * 3 >= largest)
+                .OrderBy(entry => entry.Box.Left).ThenBy(entry => entry.Box.Top).Select(entry => entry.Shape),
+        ];
+    }
+
+    private void FillPlaceholders(NewSlideState slide, Dictionary<string, string>? texts)
+    {
+        foreach (var (key, text) in texts ?? [])
+        {
+            var wanted = key.Trim();
+            var shape = slide.Placeholders.Find(shape => shape.Index.ToString(CultureInfo.InvariantCulture) == wanted)
+                ?? slide.Placeholders.Find(shape => shape.Name.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase))
+                ?? throw new DocumentException(
+                    $"Slide {slide.Number}: layout '{slide.Layout.Name}' has no placeholder '{key}'. It has: "
+                    + string.Join(", ", slide.Placeholders.Select(shape => $"{shape.Index} (\"{shape.Name}\")")));
+            Write(slide, shape, SlideLine.Split(text));
+        }
+    }
+
+    private void FillTitle(NewSlideState slide, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+
+        if (slide.Placeholders.Find(shape => shape.IsTitle && !slide.Filled.Contains(shape)) is { } target)
+        {
+            Runs(slide, target.Text!.Element(A + "p")!, string.Join(' ', title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+            slide.Filled.Add(target);
+        }
+        else
+        {
+            Warnings.Add($"Slide {slide.Number}: layout \"{slide.Layout.Name}\" has no free title placeholder, so the title is missing.");
+        }
+    }
+
+    private void FillSubtitle(NewSlideState slide, string? subtitle, List<Shape> slots, int parts)
+    {
+        if (string.IsNullOrWhiteSpace(subtitle))
+        {
+            return;
+        }
+
+        var target = slide.Placeholders.Find(shape => shape.Type == "subTitle" && !slide.Filled.Contains(shape));
+        if (target is null && parts == 0 && slots.Find(TakesText) is { } slot)
+        {
+            target = slot;
+            slots.Remove(slot);
+        }
+
+        if (target is null)
+        {
+            Warnings.Add($"Slide {slide.Number}: the layout has no place for the subtitle.");
+            return;
+        }
+
+        Write(slide, target, [new SlideLine(subtitle, 0, LineKind.AsPrepared)]);
+    }
+
+    /// <summary>Verteilt die Inhalte auf die Platzhalter des Layouts oder, wenn es zu wenige hat, auf die freie Fläche.</summary>
+    private List<(Shape? Shape, Box Box)> Boxes(NewSlideState slide, List<Shape> slots, List<string> parts)
+    {
+        if (slots.Count >= parts.Count)
+        {
+            var free = slots.ToList();
+            return
+            [
+                .. parts.Select(part =>
+                {
+                    var isText = part is "content" or "content_right";
+                    var wanted = part switch { "table" => "tbl", "chart" => "chart", "image" => "pic", _ => "" };
+                    var shape = (isText ? free.Find(TakesText) : free.Find(slot => slot.Type == wanted) ?? free.Find(slot => slot.Type == "obj")) ?? free[0];
+                    free.Remove(shape);
+                    return (isText && TakesText(shape) ? shape : null, _deck.Position(shape, slide.Layout));
+                }),
+            ];
+        }
+
+        var area = new Box(_deck.Width / 20, _deck.Height / 5, _deck.Width * 9 / 10, _deck.Height * 7 / 10);
+        if (slots.Count > 0)
+        {
+            area = _deck.Position(slots[0], slide.Layout);
+        }
+        else if (slide.Placeholders.Find(shape => shape.IsTitle) is { } title
+            && _deck.Position(title, slide.Layout) is { Width: > 0 } box && box.Top + box.Height < _deck.Height / 2)
+        {
+            var top = box.Top + box.Height + (_deck.Height / 40);
+            area = new Box(box.Left, top, box.Width, _deck.Height - top - (_deck.Height / 9));
+        }
+
+        var gap = _deck.Width / 40;
+        var width = (area.Width - (gap * (parts.Count - 1))) / Math.Max(parts.Count, 1);
+        return [.. parts.Select((_, index) => ((Shape?)null, area with { Left = area.Left + (index * (width + gap)), Width = width }))];
+    }
+
+    // Text
+
+    private static XElement Properties(XElement paragraph)
+    {
+        if (paragraph.Element(A + "pPr") is { } found)
+        {
+            return found;
+        }
+
+        var properties = new XElement(A + "pPr");
+        paragraph.AddFirst(properties);
+        return properties;
+    }
+
+    private readonly record struct Look(bool Bold, bool Italic, bool Strike, string? Link);
+
+    private void Runs(NewSlideState slide, XElement paragraph, string text, int? size = null) =>
+        Inline(slide, paragraph, MarkdownText.ParseLine(Xml.Clean(text)), default, size);
+
+    private void Inline(NewSlideState slide, XElement paragraph, ContainerInline? container, Look look, int? size)
+    {
+        void Add(string text, Look with, bool isCode = false)
+        {
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            paragraph.Add(new XElement(
+                A + "r",
+                new XElement(
+                    A + "rPr",
+                    new XAttribute("lang", _language),
+                    size is null ? null : new XAttribute("sz", size * 100),
+                    with.Bold ? new XAttribute("b", 1) : null,
+                    with.Italic ? new XAttribute("i", 1) : null,
+                    with.Strike ? new XAttribute("strike", "sngStrike") : null,
+                    isCode ? new XElement(A + "latin", new XAttribute("typeface", "Consolas")) : null,
+                    MarkdownText.IsLinkTarget(with.Link)
+                        ? new XElement(A + "hlinkClick", new XAttribute(Ns.R + "id", Package.RelateExternal(slide.Part, "hyperlink", with.Link!)))
+                        : null),
+                new XElement(A + "t", text)));
+        }
+
+        foreach (var node in container ?? Enumerable.Empty<Inline>())
+        {
+            switch (node)
+            {
+                case LiteralInline literal:
+                    Add(literal.Content.ToString(), look);
+                    break;
+                case CodeInline code:
+                    Add(code.Content, look, isCode: true);
+                    break;
+                case HtmlEntityInline entity:
+                    Add(entity.Transcoded.ToString(), look);
+                    break;
+                case AutolinkInline link:
+                    Add(link.Url, look with { Link = link.IsEmail ? "mailto:" + link.Url : link.Url });
+                    break;
+                case HtmlInline html when LineBreakTag().IsMatch(html.Tag):
+                    paragraph.Add(new XElement(A + "br", size is null ? null : new XElement(A + "rPr", new XAttribute("sz", size * 100))));
+                    break;
+                case HtmlInline html:
+                    Add(html.Tag, look);
+                    break;
+                case EmphasisInline { DelimiterChar: '~' } strike:
+                    Inline(slide, paragraph, strike, look with { Strike = true }, size);
+                    break;
+                case EmphasisInline emphasis:
+                    Inline(slide, paragraph, emphasis, emphasis.DelimiterCount == 2 ? look with { Bold = true } : look with { Italic = true }, size);
+                    break;
+                case LinkInline link:
+                    Inline(slide, paragraph, link, link.IsImage ? look : look with { Link = link.Url }, size);
+                    break;
+                case ContainerInline inner:
+                    Inline(slide, paragraph, inner, look, size);
+                    break;
+            }
+        }
+    }
+
+    private void Write(NewSlideState slide, Shape shape, List<SlideLine> lines)
+    {
+        if (shape.Text is not { } body)
+        {
+            throw new DocumentException($"Slide {slide.Number}: the placeholder '{shape.Name}' takes no text.");
+        }
+
+        var isBox = shape.Placeholder is null;
+        body.Elements(A + "p").Remove();
+        foreach (var line in lines)
+        {
+            var paragraph = new XElement(A + "p");
+            body.Add(paragraph);
+            var properties = Properties(paragraph);
+            if (line.Level > 0)
+            {
+                properties.Set("lvl", line.Level);
+            }
+
+            // Textfelder kennen anders als Platzhalter keine vorbereiteten Aufzählungen.
+            var isListItem = line.Kind is LineKind.Bullet or LineKind.Number;
+            if (isBox && isListItem)
+            {
+                properties.Set("marL", 285_750 * (line.Level + 1));
+                properties.Set("indent", -285_750);
+            }
+
+            if (line.Kind == LineKind.Plain && shape.Type is "obj" or "body")
+            {
+                properties.Set("marL", 0);
+                properties.Set("indent", 0);
+                properties.Add(new XElement(A + "buNone"));
+            }
+            else if (line.Kind == LineKind.Number)
+            {
+                properties.Add(
+                    new XElement(A + "buFont", new XAttribute("typeface", "+mj-lt")),
+                    new XElement(A + "buAutoNum", new XAttribute("type", "arabicPeriod")));
+            }
+            else if (isBox && isListItem)
+            {
+                properties.Add(
+                    new XElement(A + "buFont", new XAttribute("typeface", "Arial")),
+                    new XElement(A + "buChar", new XAttribute("char", "•")));
+            }
+
+            Runs(slide, paragraph, line.Text);
+        }
+
+        if (lines.Count == 0)
+        {
+            body.Add(new XElement(A + "p"));
+        }
+
+        slide.Filled.Add(shape);
+        if (shape.Type is "obj" or "body" or null)
+        {
+            Fit(slide, shape, body, lines);
+        }
+    }
+
+    /// <summary>Verkleinert langen Text wie PowerPoint selbst, das dies erst tut, wenn jemand den Text bearbeitet.</summary>
+    private void Fit(NewSlideState slide, Shape shape, XElement body, List<SlideLine> lines)
+    {
+        var size = FontSize(slide, shape);
+        var box = _deck.Position(shape, slide.Layout);
+        var width = Math.Max((box.Width / (double)EmuPerPoint) - 20, 50);
+        var height = Math.Max((box.Height / (double)EmuPerPoint) - 10, 20);
+        var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
+        var needed = (rows * size * 1.2) + (lines.Count * size * 0.25);
+        if (needed <= height)
+        {
+            return;
+        }
+
+        var scale = Math.Sqrt(height / needed);
+        if (scale < 0.6)
+        {
+            Warnings.Add($"Slide {slide.Number}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
+        }
+
+        body.Element(A + "bodyPr")!.Add(new XElement(A + "normAutofit", new XAttribute("fontScale", Math.Max((int)(scale * 100), 50) * 1000)));
+    }
+
+    /// <summary>Schriftgröße der ersten Ebene laut Layout oder Master.</summary>
+    private double FontSize(NewSlideState slide, Shape shape)
+    {
+        IEnumerable<XElement?> sources = shape.Placeholder is null
+            ? []
+            : [slide.Layout.Placeholders.FirstOrDefault(other => other.Index == shape.Index)?.Text, Package.Tree(slide.Layout.Master).Descendants(P + "bodyStyle").FirstOrDefault()];
+        var size = sources.OfType<XElement>().SelectMany(source => source.Descendants(A + "lvl1pPr"))
+            .Select(level => level.Element(A + "defRPr").Int("sz")).FirstOrDefault(value => value > 0);
+        return size > 0 ? size / 100.0 : 18;
+    }
+
+    private static Shape TextBox(NewSlideState slide, Box box)
+    {
+        var id = slide.NextId();
+        var node = new XElement(
+            P + "sp",
+            new XElement(
+                P + "nvSpPr",
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"TextBox {id - 1}")),
+                new XElement(P + "cNvSpPr", new XAttribute("txBox", 1)),
+                new XElement(P + "nvPr")),
+            ShapeProperties(box),
+            new XElement(P + "txBody", new XElement(A + "bodyPr", new XAttribute("wrap", "square")), new XElement(A + "lstStyle"), new XElement(A + "p")));
+        slide.Tree.Add(node);
+        return new Shape(node);
+    }
+
+    private static object[] Transform(Box box) =>
+    [
+        new XElement(A + "off", new XAttribute("x", box.Left), new XAttribute("y", box.Top)),
+        new XElement(A + "ext", new XAttribute("cx", box.Width), new XAttribute("cy", box.Height)),
+    ];
+
+    private static XElement ShapeProperties(Box box) =>
+        new(
+            P + "spPr",
+            new XElement(A + "xfrm", Transform(box)),
+            new XElement(A + "prstGeom", new XAttribute("prst", "rect"), new XElement(A + "avLst")));
+
+    // Tabellen, Diagramme und Bilder
+
+    private static void AddFrame(NewSlideState slide, Box box, string name, XElement content, params XAttribute[] locks)
+    {
+        var id = slide.NextId();
+        slide.Tree.Add(new XElement(
+            P + "graphicFrame",
+            new XElement(
+                P + "nvGraphicFramePr",
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"{name} {id - 1}")),
+                new XElement(P + "cNvGraphicFramePr", new XElement(A + "graphicFrameLocks", new XAttribute("noGrp", 1), locks)),
+                new XElement(P + "nvPr")),
+            new XElement(P + "xfrm", Transform(box)),
+            new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", content.Name.NamespaceName == A.NamespaceName ? A.NamespaceName.Replace("/main", "/table", StringComparison.Ordinal) : content.Name.NamespaceName), content))));
+    }
+
+    private void AddTable(NewSlideState slide, Box box, List<List<object?>> rows)
+    {
+        var columns = rows.Max(row => row.Count);
+        if (columns == 0)
+        {
+            throw new DocumentException($"Slide {slide.Number}: the table has no cells.");
+        }
+
+        var size = rows.Count <= 9 ? 14 : rows.Count <= 13 ? 12 : 10;
+        var rowHeight = Math.Min(box.Height / rows.Count, 411_480);
+        if (rows.Count * size * 1.9 * EmuPerPoint > box.Height || columns > 10)
+        {
+            Warnings.Add($"Slide {slide.Number}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
+        }
+
+        var texts = rows.Select(row => Enumerable.Range(0, columns).Select(column => Placeholders.AsText(row.ElementAtOrDefault(column))).ToList()).ToList();
+        var lengths = Enumerable.Range(0, columns).Select(column => texts.Max(row => Math.Min(row[column].Length, 40)) + 4).ToList();
+        var widths = lengths.Select(length => box.Width * length / lengths.Sum()).ToList();
+        var isNumeric = Enumerable.Range(0, columns).Select(column =>
+            rows.Skip(1).Select(row => row.ElementAtOrDefault(column)).Where(value => value is not null).ToList() is { Count: > 0 } values && values.TrueForAll(IsNumber)).ToList();
+
+        XElement Cell(string text, int column)
+        {
+            var paragraph = new XElement(A + "p", isNumeric[column] ? new XElement(A + "pPr", new XAttribute("algn", "r")) : null);
+            Runs(slide, paragraph, text.ReplaceLineEndings("<br>"), size);
+            paragraph.Add(new XElement(A + "endParaRPr", new XAttribute("lang", _language), new XAttribute("sz", size * 100)));
+            return new XElement(A + "tc", new XElement(A + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"), paragraph), new XElement(A + "tcPr"));
+        }
+
+        var style = Package.Related(_deck.Main, "tableStyles").Select(part => Package.Tree(part).Get("def")).FirstOrDefault(id => !string.IsNullOrEmpty(id));
+        var table = new XElement(
+            A + "tbl",
+            new XElement(A + "tblPr", new XAttribute("firstRow", 1), new XAttribute("bandRow", 1), new XElement(A + "tableStyleId", style ?? DefaultTableStyle)),
+            new XElement(A + "tblGrid", widths.Select(width => new XElement(A + "gridCol", new XAttribute("w", width)))),
+            texts.Select(row => new XElement(A + "tr", new XAttribute("h", rowHeight), row.Select(Cell))));
+        AddFrame(slide, box with { Width = widths.Sum(), Height = rowHeight * rows.Count }, "Table", table);
+    }
+
+    private static bool IsNumber(object? value) => value is not bool && (value is IFormattable || NumberText().IsMatch(value?.ToString() ?? ""));
+
+    private void AddChart(NewSlideState slide, Box box, SlideChart input)
+    {
+        if (input.Categories.Count == 0 || input.Series.Count == 0)
+        {
+            throw new DocumentException($"Slide {slide.Number}: a chart needs categories and at least one series.");
+        }
+
+        foreach (var (name, values) in input.Series.Where(entry => entry.Value.Count != input.Categories.Count))
+        {
+            throw new DocumentException($"Slide {slide.Number}: series '{name}' has {values.Count} values for {input.Categories.Count} categories.");
+        }
+
+        // PowerPoint öffnet diese Arbeitsmappe über "Daten bearbeiten".
+        const string sheet = "Sheet1";
+        var last = input.Categories.Count + 1;
+        var workbook = new WorkbookEditor(null);
+        // Der Apostroph hält Beschriftungen wie "2025" oder "=x" als Text.
+        List<List<object?>> rows =
+        [
+            [null, .. input.Series.Keys.Select(name => "'" + name)],
+            .. input.Categories.Select((category, index) => (List<object?>)["'" + category, .. input.Series.Values.Select(values => (object?)values[index])]),
+        ];
+        workbook.Apply([new SheetInput { Name = sheet, Rows = rows, Header = false }]);
+
+        var chart = new ChartBuilder
+        {
+            Type = input.Type,
+            Title = input.Title is null ? null : Xml.Clean(input.Title),
+            CategoriesReference = $"{sheet}!$A$2:$A${last}",
+            Categories = [.. input.Categories.Select(Xml.Clean)],
+            Series =
+            [
+                .. input.Series.Select((entry, index) =>
+                {
+                    var column = CellRef.ColumnName(index + 2);
+                    return new ChartSeries($"{sheet}!${column}$1", $"{sheet}!${column}$2:${column}${last}", Xml.Clean(entry.Key), entry.Value);
+                }),
+            ],
+            NumberFormat = input.NumberFormat,
+            ShowValues = input.Type is "pie" or "doughnut" || input.Categories.Count * input.Series.Count <= 12,
+            FontSize = 1200,
+        }.Build();
+
+        var chartPart = Package.FreeName("ppt/charts/chart{0}.xml");
+        Package.Add(chartPart, chart, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml");
+        var dataPart = Package.FreeName("ppt/embeddings/Microsoft_Excel_Worksheet{0}.xlsx");
+        Package.Add(dataPart, workbook.Save(), OfficeKind.Xlsx.MimeType());
+        chart.Add(new XElement(
+            Ns.C + "externalData",
+            new XAttribute(Ns.R + "id", Package.Relate(chartPart, "package", dataPart)),
+            new XElement(Ns.C + "autoUpdate", new XAttribute("val", 0))));
+        AddFrame(slide, box, "Chart", new XElement(
+            Ns.C + "chart", new XAttribute(XNamespace.Xmlns + "c", Ns.C), new XAttribute(Ns.R + "id", Package.Relate(slide.Part, "chart", chartPart))));
+    }
+
+    private void AddImage(NewSlideState slide, Box box, string key, string description)
+    {
+        var data = _images[key];
+        var info = ImageInfo.Read(data);
+        var scale = Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu);
+        var (width, height) = ((long)(info.WidthEmu * scale), (long)(info.HeightEmu * scale));
+        var part = Package.FreeName($"ppt/media/image{{0}}.{info.Extension}");
+        Package.Add(part, data, info.MimeType);
+        var id = slide.NextId();
+        slide.Tree.Add(new XElement(
+            P + "pic",
+            new XElement(
+                P + "nvPicPr",
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"Picture {id - 1}"), new XAttribute("descr", Xml.Clean(description))),
+                new XElement(P + "cNvPicPr", new XElement(A + "picLocks", new XAttribute("noChangeAspect", 1))),
+                new XElement(P + "nvPr")),
+            new XElement(
+                P + "blipFill",
+                new XElement(A + "blip", new XAttribute(Ns.R + "embed", Package.Relate(slide.Part, "image", part))),
+                new XElement(A + "stretch", new XElement(A + "fillRect"))),
+            ShapeProperties(new Box(box.Left + ((box.Width - width) / 2), box.Top + ((box.Height - height) / 2), width, height))));
+    }
+
+    /// <summary>Foliennummer und Fußzeile des Layouts, wie PowerPoint sie auf neue Folien übernimmt.</summary>
+    private static void AddFurniture(NewSlideState slide)
+    {
+        foreach (var shape in slide.Layout.Placeholders)
+        {
+            if (shape.Type == "sldNum" || (shape.Type == "ftr" && Shape.PlainText(shape.Text).Trim().Length > 0))
+            {
+                var copy = new XElement(shape.Node);
+                copy.Descendants(P + "cNvPr").First().Set("id", slide.NextId());
+                slide.Tree.Add(copy);
+            }
+        }
+    }
+
+    // Notizen
+
+    private void AddNotes(NewSlideState slide, string text)
+    {
+        var master = NotesMaster();
+        var shapes = _deck.Shapes(master).ToList();
+        var tree = new XElement(P + "spTree", TreeStart());
+        XElement Placeholder(string type, int id, string name, XElement? body, params string[] locks) => new(
+            P + "sp",
+            new XElement(
+                P + "nvSpPr",
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", name)),
+                new XElement(P + "cNvSpPr", new XElement(A + "spLocks", locks.Select(name => new XAttribute(name, 1)))),
+                new XElement(P + "nvPr", new XElement(
+                    P + "ph", new XAttribute("type", type), shapes.Find(shape => shape.Type == type)?.Placeholder?.Attribute("idx")))),
+            new XElement(P + "spPr"),
+            body);
+
+        var body = new XElement(
+            P + "txBody",
+            new XElement(A + "bodyPr"),
+            new XElement(A + "lstStyle"),
+            Xml.Clean(text).Trim().Split('\n').Select(line => new XElement(
+                A + "p", line.Length == 0 ? null : new XElement(A + "r", new XElement(A + "rPr", new XAttribute("lang", _language)), new XElement(A + "t", line)))));
+        tree.Add(
+            Placeholder("sldImg", 2, "Slide Image Placeholder 1", null, "noGrp", "noRot", "noChangeAspect"),
+            Placeholder("body", 3, "Notes Placeholder 2", body, "noGrp"));
+
+        var part = Package.FreeName("ppt/notesSlides/notesSlide{0}.xml");
+        Package.Add(part, SlideRoot("notes", tree), ContentTypes + ".notesSlide+xml");
+        Package.Relate(part, "notesMaster", master);
+        Package.Relate(part, "slide", slide.Part);
+        Package.Relate(slide.Part, "notesSlide", part);
+    }
+
+    /// <summary>Der Notizenmaster. Viele Vorlagen haben noch keinen, dann kommt er aus der leeren Grunddatei.</summary>
+    private string NotesMaster()
+    {
+        if (Package.Related(_deck.Main, "notesMaster").FirstOrDefault() is { } found)
+        {
+            return found;
+        }
+
+        var blank = Package.Load(Resource.Read("blank.pptx"));
+        var source = blank.Related(blank.MainPart()!, "notesMaster")[0];
+        var part = Package.FreeName("ppt/notesMasters/notesMaster{0}.xml");
+        Package.Add(part, blank.Read(source), ContentTypes + ".notesMaster+xml");
+        var theme = Package.FreeName("ppt/theme/theme{0}.xml");
+        Package.Add(theme, blank.Read(blank.Related(source, "theme")[0]), "application/vnd.openxmlformats-officedocument.theme+xml");
+        Package.Relate(part, "theme", theme);
+        _deck.Root.Declare("r", Ns.R);
+        _deck.Root.Ensure(P + "notesMasterIdLst", PresentationOrder)
+            .Add(new XElement(P + "notesMasterId", new XAttribute(Ns.R + "id", Package.Relate(_deck.Main, "notesMaster", part))));
+        return part;
+    }
+
+    public byte[] Save(string? title)
+    {
+        Package.UpdateProperties(title, _isBlank);
+        return Package.Save();
+    }
+
+    [GeneratedRegex(@"\*\*(.+?)\*\*")]
+    private static partial Regex Bold();
+
+    [GeneratedRegex(@"^<\s*br\s*/?>$", RegexOptions.IgnoreCase)]
+    private static partial Regex LineBreakTag();
+
+    [GeneratedRegex(@"^\s*(?:[-+−]?[\d.,\s]*\d[.,\s]*[%€$£]?|[-–])\s*$")]
+    private static partial Regex NumberText();
+}

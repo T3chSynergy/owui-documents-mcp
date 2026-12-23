@@ -1,0 +1,112 @@
+using System.ComponentModel;
+
+namespace OwuiDocumentsMcp.Tools;
+
+// Die Eingaben der Werkzeuge. Bewusst flach gehalten, weil auch kleine Modelle sie ausfüllen. Aus den Namen und
+// Beschreibungen entsteht das Schema für das Modell, deshalb sind sie englisch. Zellwerte (object?) sind Text, Zahl,
+// Wahrheitswert oder null.
+
+/// <summary>Begrenzt einen Text auf feste Möglichkeiten.</summary>
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class ChoicesAttribute(params string[] values) : Attribute
+{
+    public string[] Values { get; } = values;
+}
+
+internal sealed class SheetChart
+{
+    [Choices("column", "stacked_column", "bar", "line", "area", "pie", "doughnut", "scatter")]
+    public required string Type { get; init; }
+
+    [Description("Range of the labels without header, e.g. A2:A13")]
+    public required string Categories { get; init; }
+
+    [Description("One range per series including its header cell, which names the series, e.g. ['B1:B13']")]
+    public required List<string> Values { get; init; }
+
+    public string? Title { get; init; }
+
+    [Description("Top left cell of the chart, e.g. H2")]
+    public string? Position { get; init; }
+}
+
+internal sealed class SheetInput
+{
+    [Description("Sheet name. An existing sheet of the template is changed, otherwise a new one is added")]
+    public required string Name { get; init; }
+
+    [Description("Block of cells, row by row. Numbers as numbers, dates as '2026-01-31', formulas as strings starting with "
+        + "'=' with English function names and commas, e.g. '=SUM(B2:B9)'. null leaves a cell alone")]
+    public List<List<object?>>? Rows { get; init; }
+
+    [Description("Top left cell for `rows`")]
+    public string Start { get; init; } = "A1";
+
+    [Description("Single cells, e.g. {'B12': '=SUM(B2:B11)', 'A12': 'Total'}. null empties a cell")]
+    public Dictionary<string, object?>? Cells { get; init; }
+
+    [Description("New sheets only: format the first of `rows` as header and freeze it")]
+    public bool Header { get; init; } = true;
+
+    [Description("Turn `rows` into an Excel table with filter. The first row holds the column names")]
+    public bool AsTable { get; init; }
+
+    [Description("Excel formats by column or range, e.g. {'C': '#,##0.00 €', 'D2:D9': '0.0%'}")]
+    public Dictionary<string, string>? NumberFormats { get; init; }
+
+    [Description("Look by range, e.g. {'A12:D12': 'total'}")]
+    [Choices("header", "title", "total", "input", "note", "bold")]
+    public Dictionary<string, string>? Styles { get; init; }
+
+    [Description("Widths in characters, e.g. {'A': 30}")]
+    public Dictionary<string, double>? ColumnWidths { get; init; }
+
+    public List<SheetChart>? Charts { get; init; }
+}
+
+internal sealed class SlideChart
+{
+    [Choices("column", "stacked_column", "bar", "line", "area", "pie", "doughnut")]
+    public required string Type { get; init; }
+
+    public required List<string> Categories { get; init; }
+
+    [Description("Values by series name, e.g. {'2025': [1, 2, 3]}")]
+    public required Dictionary<string, List<double?>> Series { get; init; }
+
+    public string? Title { get; init; }
+
+    [Description("Excel format of the data labels, e.g. '0%'")]
+    public string? NumberFormat { get; init; }
+}
+
+internal sealed class SlideInput
+{
+    public string? Title { get; init; }
+
+    [Description("For title and section slides")]
+    public string? Subtitle { get; init; }
+
+    [Description("Body text. One line per point, '- ' for bullets, two more spaces per level, **bold**")]
+    public string? Content { get; init; }
+
+    [Description("Second column, same format as content")]
+    public string? ContentRight { get; init; }
+
+    [Description("Rows of a table, the first row is the header")]
+    public List<List<object?>>? Table { get; init; }
+
+    public SlideChart? Chart { get; init; }
+
+    [Description("File id of an uploaded image")]
+    public string? Image { get; init; }
+
+    [Description("Speaker notes")]
+    public string? Notes { get; init; }
+
+    [Description("Layout name from inspect_document. Chosen automatically if left out")]
+    public string? Layout { get; init; }
+
+    [Description("Text for special placeholders of the layout, by idx or name from inspect_document")]
+    public Dictionary<string, string>? Placeholders { get; init; }
+}

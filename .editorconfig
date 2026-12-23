@@ -1,0 +1,27 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{ps1,psm1,psd1,bat,cmd}]
+end_of_line = crlf
+indent_size = 4
+
+# Windows PowerShell 5.1 liest Skripte ohne BOM als ANSI (Umlaute kaputt)
+[*.{ps1,psm1,psd1}]
+charset = utf-8-bom
+
+[*.{cs,csproj,slnx}]
+indent_size = 4
+
+[*.cs]
+csharp_new_line_before_open_brace = all
+dotnet_sort_system_directives_first = true
