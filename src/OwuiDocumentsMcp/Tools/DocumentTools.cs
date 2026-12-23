@@ -197,7 +197,7 @@ internal sealed class DocumentTools(
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
 #pragma warning disable CA1848 // Seltener Fehler, kein vorbereiteter Eintrag nötig
-            log.LogError(error, "Die Vorlage {Path} ist nicht lesbar", template.Path);
+            log.LogError(2005, error, "Die Vorlage {Path} ist nicht lesbar", template.Path);
 #pragma warning restore CA1848
             throw new DocumentException($"The template {template.Name} cannot be read right now. An admin should check the server log.", error);
         }

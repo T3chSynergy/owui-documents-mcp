@@ -235,10 +235,10 @@ internal sealed partial class OpenWebUiClient(HttpClient http, IOptions<Document
             ? value.GetString()
             : null;
 
-    [LoggerMessage(LogLevel.Error, "Open WebUI unter {Url} ist nicht erreichbar")]
+    [LoggerMessage(2001, LogLevel.Error, "Open WebUI unter {Url} ist nicht erreichbar")]
     private partial void LogUnreachable(Exception error, string url);
 
-    [LoggerMessage(LogLevel.Warning, "Open WebUI antwortete mit HTTP {Status} ({Action}). Weiterleitung nach: {Location}")]
+    [LoggerMessage(2002, LogLevel.Warning, "Open WebUI antwortete mit HTTP {Status} ({Action}). Weiterleitung nach: {Location}")]
     private partial void LogRefused(int status, string action, Uri? location);
 
     [GeneratedRegex(@"^(?:.*/files/)?([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(?:[/?].*)?$")]

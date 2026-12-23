@@ -90,7 +90,10 @@ app.Run();
 /// <summary>Öffentlich für WebApplicationFactory in den Tests.</summary>
 public partial class Program
 {
-    /// <summary>Warnungen und Fehler stehen im Ereignisprotokoll unter eigenem Namen. Die Quelle legt das Installationsskript an.</summary>
+    /// <summary>
+    /// Warnungen und Fehler stehen im Ereignisprotokoll unter eigenem Namen. Die Quelle legt das Installationsskript an.
+    /// Jede Meldung braucht eine feste Nummer bis 65535. Mit den Nummern, die der Compiler sonst vergibt, bleibt sie dort leer.
+    /// </summary>
     [SupportedOSPlatform("windows")]
     private static void LogToOwnSource(IServiceCollection services) =>
         services.Configure<EventLogSettings>(settings => settings.SourceName = "owui-documents-mcp");

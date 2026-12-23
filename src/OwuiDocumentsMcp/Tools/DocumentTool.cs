@@ -54,12 +54,12 @@ internal sealed partial class DocumentTool<TInput>(
 
     private static CallToolResult Answer(string text, bool isError) => new() { Content = [new TextContentBlock { Text = text }], IsError = isError };
 
-    [LoggerMessage(LogLevel.Information, "{Tool}: fertig nach {Milliseconds} ms")]
+    [LoggerMessage(1000, LogLevel.Information, "{Tool}: fertig nach {Milliseconds} ms")]
     private partial void LogDone(string tool, long milliseconds);
 
-    [LoggerMessage(LogLevel.Information, "{Tool}: abgelehnt nach {Milliseconds} ms: {Problem}")]
+    [LoggerMessage(1001, LogLevel.Information, "{Tool}: abgelehnt nach {Milliseconds} ms: {Problem}")]
     private partial void LogProblem(string tool, long milliseconds, string problem);
 
-    [LoggerMessage(LogLevel.Error, "{Tool}: unerwarteter Fehler")]
+    [LoggerMessage(2006, LogLevel.Error, "{Tool}: unerwarteter Fehler")]
     private partial void LogFailed(Exception error, string tool);
 }

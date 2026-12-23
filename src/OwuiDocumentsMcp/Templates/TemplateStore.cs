@@ -193,9 +193,9 @@ internal sealed partial class TemplateStore(IOptions<DocumentsOptions> options, 
         }
     }
 
-    [LoggerMessage(LogLevel.Warning, "Vorlagen: {Path}: {Problem}")]
+    [LoggerMessage(2003, LogLevel.Warning, "Vorlagen: {Path}: {Problem}")]
     private partial void LogProblem(string path, string problem);
 
-    [LoggerMessage(LogLevel.Error, "Der Vorlagenordner {Folder} ist nicht lesbar")]
+    [LoggerMessage(2004, LogLevel.Error, "Der Vorlagenordner {Folder} ist nicht lesbar")]
     private partial void LogUnreadable(Exception error, string folder);
 }

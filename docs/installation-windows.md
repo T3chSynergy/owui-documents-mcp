@@ -150,6 +150,14 @@ Warnungen und Fehler stehen im Ereignisprotokoll „Anwendung“ unter der Quell
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'owui-documents-mcp' } -MaxEvents 10 | Format-List TimeCreated, Message
 ```
 
+| Ereignis | Bedeutung |
+| --- | --- |
+| 2001 | Open WebUI ist nicht erreichbar. |
+| 2002 | Open WebUI hat eine Anfrage abgelehnt oder weitergeleitet. |
+| 2003 | Eine Vorlage oder ihre YAML-Datei ist fehlerhaft. Die Meldung nennt den Grund. |
+| 2004, 2005 | Der Vorlagenordner oder eine Vorlage ist nicht lesbar. |
+| 2006 | Unerwarteter Fehler in einem Werkzeug, bitte als Issue melden (ohne interne Angaben). |
+
 | Symptom | Ursache und Abhilfe |
 | --- | --- |
 | HTTP 500.19 beim Aufruf | Das Hosting Bundle fehlt oder kam vor dem IIS auf den Server: reparieren, dann `iisreset`. |
