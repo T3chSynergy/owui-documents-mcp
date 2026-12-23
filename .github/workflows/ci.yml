@@ -36,6 +36,14 @@ jobs:
           done
           docker logs mcp
           exit 1
-      - name: LibreOffice is found
+      - name: Calculate a formula in the image
         run: |
-          docker logs mcp 2>&1 | grep "Formula calculation: /usr/bin/soffice"
+          docker exec -i mcp python - <<'EOF'
+          import io, openpyxl
+          from owui_documents_mcp.recalc import calculate
+          book, buffer = openpyxl.Workbook(), io.BytesIO()
+          book.active.append([20, "=A1+1"])
+          book.save(buffer)
+          results = calculate(buffer.getvalue(), "soffice", 60)
+          assert results and results["Sheet", "B1"] == 21, results
+          EOF
