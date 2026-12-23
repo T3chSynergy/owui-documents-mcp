@@ -223,6 +223,7 @@ jobs:
           if ($access -notcontains 'IIS APPPOOL\owui-documents-mcp: ReadAndExecute, Synchronize') {
             throw 'Der App-Pool hat andere Rechte als Lesen.'
           }
+          exit 0  # sonst gilt der erwartete Exit-Code 1 des Skripts als Fehler dieses Schritts
 
       - name: Open WebUI starten
         run: |
