@@ -37,4 +37,5 @@ jobs:
           docker logs mcp
           exit 1
       - name: LibreOffice is found
-        run: docker logs mcp 2>&1 | grep "Formula calculation: /usr/bin/soffice"
+        run: |
+          docker logs mcp 2>&1 | grep "Formula calculation: /usr/bin/soffice"
