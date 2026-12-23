@@ -339,4 +339,18 @@ public sealed class ExcelTests(ServerFixture server) : IClassFixture<ServerFixtu
         using var book = Open(data);
         Assert.Equal("A1+1", book.Worksheet("S").Cell("B1").FormulaA1);
     }
+
+    [Fact]
+    public async Task Damaged_number_does_not_stop_the_edit()
+    {
+        var package = Package.Load(Workbook(book =>
+        {
+            book.AddWorksheet("S").Cell("A1").Value = 1;
+            book.Worksheet("S").Cell("B1").FormulaA1 = "A1+1";
+        }));
+        package.Tree("xl/worksheets/sheet1.xml").Descendants(Ns.S + "v").First().Value = "NaN";
+        var file = server.OpenWebUi.Put("a", "kaputt.xlsx", package.Save());
+        var answer = await server.ReadAsync("create_xlsx", new { filename = "x", template = file, sheets = new[] { Sheet("S", new { C1 = "neu" }) } });
+        Assert.Contains("1 formulas were not calculated here", answer, StringComparison.Ordinal);
+    }
 }

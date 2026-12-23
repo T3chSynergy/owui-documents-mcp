@@ -87,7 +87,16 @@ internal sealed partial class Calculator
         }
 
         calculator.MarkCircles();
-        calculator.Calculate();
+        try
+        {
+            calculator.Calculate();
+        }
+        catch (ArgumentException)
+        {
+            // ClosedXML nimmt manche Mappe nicht an, z. B. mit einer beschädigten Zahl. Dann rechnet erst Excel.
+            calculator._entries.ForEach(entry => entry.IsOpen = true);
+        }
+
         calculator.Store();
         return (calculator._errors, calculator._entries.Count(entry => entry.IsOpen));
     }
