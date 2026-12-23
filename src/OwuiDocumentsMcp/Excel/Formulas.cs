@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using OwuiDocumentsMcp.Office;
 
 namespace OwuiDocumentsMcp.Excel;
 
@@ -76,6 +78,13 @@ internal static partial class Formulas
             result.Add(ThisRow().Replace(value, "[[#This Row],[$1]]"));
         }
 
+        var ranges = Operands(tokens);
+        if (tokens.Index().Any(token => ranges.Contains(token.Index) && IsRange(token.Item.Value)))
+        {
+            warning ??= $"{where}: Excel uses only one cell of a range next to an operator, so '{formula}' does not cover the whole range. "
+                + "Use SUMPRODUCT or one formula per row.";
+        }
+
         if (DateText().IsMatch(formula))
         {
             warning ??= $"{where}: date patterns in TEXT depend on the language of Excel (German Excel expects TT.MM.JJJJ). "
@@ -84,6 +93,57 @@ internal static partial class Formulas
 
         return (string.Concat(result), warning);
     }
+
+    /// <summary>
+    /// Stellen der Bezüge, mit denen ein Rechenzeichen arbeitet. Steht dort ein Bereich wie in A1:A9*2, nimmt Excel nur
+    /// die Zelle aus der eigenen Zeile oder Spalte, außer in Funktionen aus <see cref="WorksOnArrays"/>.
+    /// </summary>
+    public static HashSet<int> Operands(IReadOnlyList<FormulaToken> tokens)
+    {
+        var found = new HashSet<int>();
+        var open = new Stack<bool>();
+        FormulaPart Neighbour(int at, int step)
+        {
+            do
+            {
+                at += step;
+            }
+            while (at >= 0 && at < tokens.Count && tokens[at].Part == FormulaPart.Space);
+            return at >= 0 && at < tokens.Count ? tokens[at].Part : FormulaPart.Space;
+        }
+
+        for (var at = 0; at < tokens.Count; at++)
+        {
+            var token = tokens[at];
+            if (token.Opens)
+            {
+                open.Push((open.TryPeek(out var outer) && outer)
+                    || (token.Part == FormulaPart.Function && WorksOnArrays.Contains(Display(token.Value[..^1]))));
+            }
+            else if (token.Part == FormulaPart.Close)
+            {
+                open.TryPop(out _);
+            }
+            else if (token.Part == FormulaPart.Reference && !(open.TryPeek(out var inside) && inside)
+                && (Neighbour(at, -1) is FormulaPart.Infix or FormulaPart.Prefix || Neighbour(at, 1) is FormulaPart.Infix or FormulaPart.Percent))
+            {
+                found.Add(at);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Funktionen, die ihre Argumente Zelle für Zelle ausrechnen, z. B. SUMPRODUCT((A1:A9="x")*B1:B9).</summary>
+    public static readonly HashSet<string> WorksOnArrays = new(["SUMPRODUCT", "MMULT", "MDETERM", "MINVERSE"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Ob der Bezug mehr als eine Zelle umfasst.</summary>
+    private static bool IsRange(string reference) =>
+        Reference().Match(reference) is { Success: true } match && (match.Groups[7].Success || !match.Groups[3].Success);
+
+    /// <summary>Ob die Zelle wirklich eine Formel hat. LibreOffice schreibt für unlesbare ein leeres Element.</summary>
+    public static bool HasFormula(XElement cell) =>
+        cell.Element(Ns.S + "f") is { } node && (node.Value.Length > 0 || node.Get("t") is "array" or "dataTable" or "shared");
 
     private static string CheckFunction(string written, string where, ICollection<string>? ownFunctions)
     {
@@ -135,9 +195,15 @@ internal static partial class Formulas
                 return (match.Groups[group + 2].Length > 0 ? $"R{line}" : $"R[{line - row}]") + left;
             }
 
+            string Edge(string end, bool isColumn)
+            {
+                var (kind, number, own) = isColumn ? ("C", CellRef.ColumnNumber(end.TrimStart('$')), column) : ("R", Line(end), row);
+                return end.StartsWith('$') ? $"{kind}{number}" : $"{kind}[{number - own}]";
+            }
+
             if (!match.Groups[3].Success)
             {
-                return match.Value;
+                return Ends(match, Edge);
             }
 
             var second = match.Groups[7].Success ? ":" + Corner(6) : "";
@@ -158,9 +224,18 @@ internal static partial class Formulas
                     : string.Create(CultureInfo.InvariantCulture, $"{fixedColumn}{CellRef.ColumnName(column)}{fixedRow}{row}");
             }
 
+            string Edge(string end, bool isColumn)
+            {
+                var number = isColumn ? CellRef.ColumnNumber(end.TrimStart('$')) : Line(end);
+                number += end.StartsWith('$') ? 0 : isColumn ? right : down;
+                return number < 1 || number > (isColumn ? CellRef.MaxColumn : CellRef.MaxRow)
+                    ? "#REF!"
+                    : Dollar(end) + (isColumn ? CellRef.ColumnName(number) : number.ToString(CultureInfo.InvariantCulture));
+            }
+
             if (!match.Groups[3].Success)
             {
-                return match.Value;
+                return Ends(match, Edge);
             }
 
             var second = match.Groups[7].Success ? ":" + Corner(6) : "";
@@ -211,6 +286,14 @@ internal static partial class Formulas
 
             return text + match.Groups["spill"].Value;
         });
+    }
+
+    /// <summary>Ein Bezug auf ganze Spalten oder Zeilen wie B:D, dessen Enden einzeln umgeschrieben werden.</summary>
+    private static string Ends(Match match, Func<string, bool, string> change)
+    {
+        var isColumn = match.Groups["cols"].Success;
+        var ends = (isColumn ? match.Groups["cols"] : match.Groups["rows"]).Value.Split(':');
+        return $"{match.Groups[1].Value}{change(ends[0], isColumn)}:{change(ends[1], isColumn)}{match.Groups["spill"].Value}";
     }
 
     private static int Line(string text) => int.Parse(text.TrimStart('$'), CultureInfo.InvariantCulture);

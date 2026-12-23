@@ -85,7 +85,7 @@ internal sealed partial class WordStyles
                 return match.Groups[1].Value[0] - '0';
             }
 
-            if (style.Node.Element(Ns.W + "pPr")?.Element(Ns.W + "outlineLvl").Int(Ns.W + "val", 9) is { } level and < 9)
+            if (style.Node.Element(Ns.W + "pPr")?.Element(Ns.W + "outlineLvl").Int(Ns.W + "val", 9) is { } level and >= 0 and < 9)
             {
                 return level + 1;
             }

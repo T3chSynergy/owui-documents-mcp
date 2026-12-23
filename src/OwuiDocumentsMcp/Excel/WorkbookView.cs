@@ -66,6 +66,13 @@ internal sealed class WorkbookView(WorkbookContent book)
             lines.AddRange(SheetOverview(sheet));
         }
 
+        foreach (var (name, kind, part) in book.OtherSheets)
+        {
+            lines.Add("");
+            lines.Add($"## Sheet \"{name}\": {kind switch { "chartsheet" => "a chart without cells", "xlMacrosheet" => "old Excel 4 macros (not shown)", _ => "no cells" }}");
+            AddDrawings(lines, part);
+        }
+
         return string.Join('\n', lines);
     }
 
@@ -138,7 +145,7 @@ internal sealed class WorkbookView(WorkbookContent book)
         }
 
         AddList(lines, "Merged cells", sheet.Setting("mergeCells")?.Elements().Select(node => node.Get("ref") ?? ""), "areas");
-        AddDrawings(lines, sheet);
+        AddDrawings(lines, sheet.Part);
         AddList(lines, "Input rules", sheet.Setting("dataValidations")?.Elements(Ns.S + "dataValidation").Select(rule =>
             $"{rule.Get("sqref")} {rule.Get("type")} {rule.Get("operator")} {rule.Element(Ns.S + "formula1")?.Value} {rule.Element(Ns.S + "formula2")?.Value}"), "rules");
         AddList(lines, "Conditional formats", sheet.Settings.Where(node => node.Name == Ns.S + "conditionalFormatting").SelectMany(area =>
@@ -269,20 +276,26 @@ internal sealed class WorkbookView(WorkbookContent book)
         _ => $"={Formulas.Display(cell.Formula!)}",
     };
 
-    private void AddDrawings(List<string> lines, WorksheetContent sheet)
+    private void AddDrawings(List<string> lines, string owner)
     {
         var package = book.File.Package;
         var charts = new List<string>();
+        var boxes = new List<string>();
         var images = 0;
-        foreach (var part in package.Related(sheet.Part, "drawing"))
+        foreach (var part in package.Related(owner, "drawing"))
         {
             foreach (var anchor in package.Tree(part).Elements())
             {
+                boxes.AddRange(anchor.Descendants(Ns.Xdr + "txBody")
+                    .Select(body => string.Join(" / ", body.Elements(Ns.A + "p").Select(p => p.Descendants(Ns.A + "t").TextOf()).Where(text => text.Length > 0)))
+                    .Where(text => text.Length > 0).Select(text => $"'{text}'"));
                 images += anchor.Descendants(Ns.Xdr + "pic").Count();
                 var from = anchor.Element(Ns.Xdr + "from");
-                var place = from is null
-                    ? ""
-                    : $" at {CellRef.Address((int?)from.Element(Ns.Xdr + "row") + 1 ?? 1, (int?)from.Element(Ns.Xdr + "col") + 1 ?? 1)}";
+                var place = int.TryParse(from?.Element(Ns.Xdr + "row")?.Value, CultureInfo.InvariantCulture, out var row)
+                    && int.TryParse(from?.Element(Ns.Xdr + "col")?.Value, CultureInfo.InvariantCulture, out var column)
+                    && row is >= 0 and < CellRef.MaxRow && column is >= 0 and < CellRef.MaxColumn
+                        ? $" at {CellRef.Address(row + 1, column + 1)}"
+                        : "";
                 foreach (var node in anchor.Descendants(Ns.C + "chart"))
                 {
                     if (package.Relation(part, node.Get(Ns.R + "id")) is { } relation && package.Contains(relation.Target))
@@ -299,6 +312,7 @@ internal sealed class WorkbookView(WorkbookContent book)
             lines.AddRange(charts);
         }
 
+        AddList(lines, "Text boxes", boxes, "text boxes");
         if (images > 0)
         {
             lines.Add($"Images: {images}");

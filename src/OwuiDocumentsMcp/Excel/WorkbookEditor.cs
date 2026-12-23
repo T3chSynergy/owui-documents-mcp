@@ -28,7 +28,7 @@ internal sealed partial class WorkbookEditor
         _isBlank = package is null;
         Package = package ?? Package.Load(Resource.Read("blank.xlsx"));
         _main = Package.MainPart()!;
-        _workbook = Package.Tree(_main);
+        _workbook = WorkbookContent.Root(Package);
         Date1904 = _workbook.Element(Ns.S + "workbookPr").Flag("date1904");
         Styles = new CellStyles(StylesRoot());
         _shared = Package.Related(_main, "sharedStrings").FirstOrDefault() is { } part ? [.. Package.Tree(part).Elements(Ns.S + "si")] : [];
@@ -313,7 +313,7 @@ internal sealed partial class WorkbookEditor
     // Formeln
 
     public IEnumerable<(SheetEditor Sheet, XElement Cell)> FormulaCells() =>
-        Sheets().SelectMany(sheet => sheet.Cells.Values.Where(cell => cell.Element(Ns.S + "f") is not null).Select(cell => (sheet, cell)));
+        Sheets().SelectMany(sheet => sheet.Cells.Values.Where(Formulas.HasFormula).Select(cell => (sheet, cell)));
 
     /// <summary>Ob Formeln der Mappe andere Dateien oder Dienste verwenden, auch in Namen und bedingten Formaten.</summary>
     public bool ReachesOutside()

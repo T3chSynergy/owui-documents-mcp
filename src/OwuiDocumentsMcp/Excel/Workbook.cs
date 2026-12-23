@@ -55,7 +55,7 @@ internal sealed class WorkbookContent
     private WorkbookContent(OfficeFile file)
     {
         File = file;
-        _workbook = file.Package.Tree(file.Main);
+        _workbook = Root(file.Package);
         Date1904 = _workbook.Element(Ns.S + "workbookPr").Flag("date1904");
         Formats = file.Package.Related(file.Main, "styles").FirstOrDefault() is { } styles ? file.Package.Tree(styles) : null;
     }
@@ -69,6 +69,9 @@ internal sealed class WorkbookContent
 
     public List<WorksheetContent> Sheets { get; } = [];
 
+    /// <summary>Blätter ohne Zellen, z. B. ein Diagramm auf einem eigenen Blatt.</summary>
+    public List<(string Name, string Kind, string Part)> OtherSheets { get; } = [];
+
     public IEnumerable<XElement> DefinedNames =>
         _workbook.Element(Ns.S + "definedNames")?.Elements(Ns.S + "definedName") ?? [];
 
@@ -76,15 +79,23 @@ internal sealed class WorkbookContent
     {
         var book = new WorkbookContent(file);
         var package = file.Package;
-        var shared = package.Related(file.Main, "sharedStrings").FirstOrDefault() is { } part
-            ? ReadSharedStrings(package.Read(part))
-            : [];
         try
         {
+            var shared = package.Related(file.Main, "sharedStrings").FirstOrDefault() is { } part
+                ? ReadSharedStrings(package.Read(part))
+                : [];
             foreach (var node in book._workbook.Element(Ns.S + "sheets")?.Elements(Ns.S + "sheet") ?? [])
             {
-                if (package.Relation(file.Main, node.Get(Ns.R + "id")) is { Kind: "worksheet" } relation
-                    && package.Contains(relation.Target))
+                if (package.Relation(file.Main, node.Get(Ns.R + "id")) is not { } relation || !package.Contains(relation.Target))
+                {
+                    continue;
+                }
+
+                if (relation.Kind != "worksheet")
+                {
+                    book.OtherSheets.Add((node.Get("name") ?? "", relation.Kind, relation.Target));
+                }
+                else
                 {
                     var sheet = new WorksheetContent
                     {
@@ -105,6 +116,12 @@ internal sealed class WorkbookContent
 
         return book;
     }
+
+    /// <summary>Der Teil workbook.xml. Vorabversionen von Excel 2007 schrieben ihn in einem anderen Namensraum.</summary>
+    public static XElement Root(Package package) =>
+        package.Tree(package.MainPart()!) is var root && root.Name == Ns.S + "workbook"
+            ? root
+            : throw new DocumentException("The workbook comes from an unknown version of Excel. Ask the user to save it again in Excel.");
 
     public WorksheetContent Sheet(string? name)
     {

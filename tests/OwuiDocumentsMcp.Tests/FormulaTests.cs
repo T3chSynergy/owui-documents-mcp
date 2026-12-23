@@ -34,12 +34,22 @@ public sealed class FormulaTests
         Assert.Contains("S!B1", warning!, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("=SUM(A1:A3*B1:B3)", true)]
+    [InlineData("=IF(A:A = 1,2,3)", true)]
+    [InlineData("=SUMPRODUCT((A1:A3=\"x\")*B1:B3)", false)]
+    [InlineData("=SUM(A1:A3)*B1", false)]
+    public void Operators_on_ranges_warn(string formula, bool isWarned) =>
+        Assert.Equal(isWarned, Formulas.Prepare(formula, "S!D9").Warning?.Contains("SUMPRODUCT", StringComparison.Ordinal) == true);
+
     [Fact]
     public void Filled_down_copies_have_the_same_pattern()
     {
         var first = Formulas.Pattern("B2*$C$1+SUM(A$1:A2)", 2, 4);
         Assert.Equal(first, Formulas.Pattern("B3*$C$1+SUM(A$1:A3)", 3, 4));
         Assert.NotEqual(first, Formulas.Pattern("B2*$C$2+SUM(A$1:A3)", 3, 4));
+        Assert.Equal(Formulas.Pattern("SUM(B:B)", 1, 4), Formulas.Pattern("SUM(C:C)", 1, 5));
+        Assert.NotEqual(Formulas.Pattern("SUM(B:B)", 1, 4), Formulas.Pattern("SUM(B:B)", 1, 5));
     }
 
     [Theory]
@@ -58,6 +68,8 @@ public sealed class FormulaTests
     {
         Assert.Equal("B4*$C$1+T[Menge]", Formulas.Translate("B2*$C$1+T[Menge]", 2));
         Assert.Equal("#REF!", Formulas.Translate("A1", -1));
+        Assert.Equal("SUM(C:D,$B:$B,S!C:C)", Formulas.Translate("SUM(B:C,$B:$B,S!B:B)", 5, 1));
+        Assert.Equal("SUM(4:5,$2:$2)", Formulas.Translate("SUM(2:3,$2:$2)", 2, 1));
     }
 
     [Theory]

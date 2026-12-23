@@ -353,4 +353,93 @@ public sealed class ExcelTests(ServerFixture server) : IClassFixture<ServerFixtu
         var answer = await server.ReadAsync("create_xlsx", new { filename = "x", template = file, sheets = new[] { Sheet("S", new { C1 = "neu" }) } });
         Assert.Contains("1 formulas were not calculated here", answer, StringComparison.Ordinal);
     }
+
+    /// <summary>ClosedXML allein käme hier auf andere Ergebnisse als Excel oder bräuchte Minuten.</summary>
+    [Fact]
+    public async Task Results_match_excel_or_stay_open()
+    {
+        var file = server.OpenWebUi.Put("a", "x.xlsx", Workbook(book =>
+        {
+            var sheet = book.AddWorksheet("S");
+            foreach (var (index, number) in new[] { 1.005, 2, 3 }.Index())
+            {
+                sheet.Cell(index + 1, 1).Value = number;
+                sheet.Cell(index + 1, 2).Value = $"b{index + 1}";
+            }
+
+            sheet.Row(3).Hide();
+            book.DefinedNames.Add("Zahlen", "S!$A$1:$A$3");
+        }));
+        var cells = new
+        {
+            C1 = "=ROUND(A1,2)",
+            C2 = "=A:A&\"/\"&B:B",
+            C3 = "=Zahlen*2",
+            D1 = "=SUM(Zahlen)",
+            D2 = "=SUMPRODUCT((A1:A3>1)*A1:A3)",
+            D3 = "=TEXT(A2,\"#,##0.00\")",
+            E1 = "=SUBTOTAL(9,A1:A3)",
+            E2 = "=TEXT(A2,B2)",
+            E9 = "=A1:A3*2",
+        };
+        var (answer, data) = await server.CreateAsync("create_xlsx", new { filename = "x", template = file, sheets = new[] { Sheet("S", cells) } });
+        var sheet = Package.Load(data).Tree("xl/worksheets/sheet1.xml");
+        string? Result(string cell) => sheet.Descendants(Ns.S + "c").Single(node => node.Get("r") == cell).Element(Ns.S + "v")?.Value;
+
+        Assert.Equal(["1.01", "2/b2", "6", "6.005", "6.005", "2.00"], new[] { "C1", "C2", "C3", "D1", "D2", "D3" }.Select(Result));
+        Assert.All(["E1", "E2", "E9"], cell => Assert.Null(Result(cell)));
+        Assert.Contains("3 formulas were not calculated here", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dates_since_1904_are_left_to_excel()
+    {
+        var package = Package.Load(Workbook(book => book.AddWorksheet("S").Cell("A1").Value = 1));
+        package.Tree("xl/workbook.xml").Element(Ns.S + "workbookPr")!.Set("date1904", 1);
+        var file = server.OpenWebUi.Put("a", "x.xlsx", package.Save());
+        var (answer, _) = await server.CreateAsync(
+            "create_xlsx", new { filename = "x", template = file, sheets = new[] { Sheet("S", new { B1 = "=YEAR(A1)", C1 = "=A1+1" }) } });
+        Assert.Contains("1 formulas were not calculated here", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_empty_formula_keeps_the_value()
+    {
+        var package = Package.Load(Workbook(book => book.AddWorksheet("S").Cell("A1").Value = 5));
+        package.Tree("xl/worksheets/sheet1.xml").Descendants(Ns.S + "v").Single().AddBeforeSelf(new XElement(Ns.S + "f"));
+        var (_, data) = await server.CreateAsync(
+            "create_xlsx", new { filename = "x", template = server.OpenWebUi.Put("a", "x.xlsx", package.Save()), sheets = new[] { Sheet("S", new { B1 = "=A1+1" }) } });
+        Assert.Equal(["5", "6"], Package.Load(data).Tree("xl/worksheets/sheet1.xml").Descendants(Ns.S + "v").Select(node => node.Value));
+    }
+
+    [Fact]
+    public async Task Sheets_without_cells_and_text_boxes_are_shown()
+    {
+        const string Main = "xl/workbook.xml";
+        var package = Package.Load(Workbook(book => book.AddWorksheet("S").Cell("A1").Value = 1));
+        package.Add("xl/drawings/drawing9.xml", Xml.Parse($"""
+            <xdr:wsDr xmlns:xdr="{Ns.Xdr}" xmlns:a="{Ns.A}"><xdr:oneCellAnchor><xdr:from><xdr:col> </xdr:col><xdr:row>99999999999</xdr:row></xdr:from><xdr:sp><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>Hinweis</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:oneCellAnchor></xdr:wsDr>
+            """), "application/vnd.openxmlformats-officedocument.drawing+xml");
+        package.Add("xl/chartsheets/sheet1.xml", new XElement(Ns.S + "chartsheet"), "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml");
+        package.Relate("xl/chartsheets/sheet1.xml", "drawing", "xl/drawings/drawing9.xml");
+        var id = package.Relate(Main, "chartsheet", "xl/chartsheets/sheet1.xml");
+        package.Tree(Main).Element(Ns.S + "sheets")!.Add(new XElement(
+            Ns.S + "sheet", new XAttribute("name", "Verlauf"), new XAttribute("sheetId", 9), new XAttribute(Ns.R + "id", id)));
+        var text = await server.ReadAsync("inspect_document", new { file = server.OpenWebUi.Put("a", "x.xlsx", package.Save()) });
+        Assert.Contains("## Sheet \"Verlauf\": a chart without cells\nText boxes: 'Hinweis'", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unusable_workbooks_are_named()
+    {
+        var package = Package.Load(Workbook(book => book.AddWorksheet("S").Cell("A1").Value = "x"));
+        package.Write("xl/sharedStrings.xml", """<?xml version="1.0"?><!DOCTYPE a [<!ENTITY b "c">]><sst>&b;</sst>"""u8.ToArray());
+        await server.RefuseAsync("read_xlsx", new { file = server.OpenWebUi.Put("a", "x.xlsx", package.Save()) }, "is damaged");
+
+        package = Package.Load(Workbook(book => book.AddWorksheet("S")));
+        package.Write("xl/workbook.xml", """<workbook xmlns="http://schemas.microsoft.com/office/excel/2006/2"><sheets/></workbook>"""u8.ToArray());
+        var beta = server.OpenWebUi.Put("a", "x.xlsx", package.Save());
+        await server.RefuseAsync("read_xlsx", new { file = beta }, "unknown version of Excel");
+        await server.RefuseAsync("create_xlsx", new { filename = "x", template = beta, sheets = new[] { Sheet("S", new { A1 = 1 }) } }, "unknown version of Excel");
+    }
 }

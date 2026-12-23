@@ -406,7 +406,8 @@ internal sealed class WordView
                     case "commentRangeEnd":
                         Emit("⟧");
                         break;
-                    case "sdt" or "sdtContent" or "smartTag" or "customXml":
+                    // dir und bdo legen die Schreibrichtung fest, etwa bei arabischem Text.
+                    case "sdt" or "sdtContent" or "smartTag" or "customXml" or "dir" or "bdo":
                         Walk(child);
                         break;
                 }
@@ -449,6 +450,9 @@ internal sealed class WordView
                     case "endnoteReference":
                         text.Append(CultureInfo.InvariantCulture, $"[^e{child.Get(W + "id")}]");
                         break;
+                    case "ruby":
+                        text.Append(CultureInfo.InvariantCulture, $"{RubyText(child, "rubyBase")}({RubyText(child, "rt")})");
+                        break;
                     case "drawing" or "pict" or "object":
                         text.Append(Drawing(child));
                         break;
@@ -460,6 +464,10 @@ internal sealed class WordView
 
             Emit(Marked(text.ToString(), run));
         }
+
+        /// <summary>Grundtext oder Lautschrift eines asiatischen Zeichens.</summary>
+        private static string RubyText(XElement ruby, string name) =>
+            ruby.Elements(W + name).Descendants(W + "t").TextOf();
 
         private void FieldPart(string? kind)
         {
@@ -496,8 +504,10 @@ internal sealed class WordView
 
         private static string Drawing(XElement node)
         {
+            // Formen in einer Zeichenfläche haben statt eines Textfelds eigenen Text wie in PowerPoint.
             var boxes = node.Descendants(W + "txbxContent")
                 .Select(box => string.Join(" / ", box.Descendants(W + "p").Select(WordParts.PlainText).Where(text => text.Length > 0)))
+                .Concat(node.Descendants(Ns.A + "p").Select(paragraph => paragraph.Descendants(Ns.A + "t").TextOf()))
                 .Where(text => text.Length > 0).ToList();
             if (boxes.Count > 0)
             {

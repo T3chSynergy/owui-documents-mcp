@@ -72,11 +72,13 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 
 ## Grenzen
 
-- Die alten Formate `.doc`, `.xls` und `.ppt` sowie Dateien mit Kennwortschutz werden nicht gelesen.
+- Die alten Formate `.doc`, `.xls` und `.ppt`, Dateien mit Kennwortschutz und die seltene Variante „Strict Open XML“
+  werden nicht gelesen.
 - **Formeln:** Einige Funktionen rechnet der Server nicht selbst, darunter `MAXIFS`, `MINIFS`, `PERCENTILE`,
   `QUARTILE`, `NPV`, `IRR`, `OFFSET`, `INDIRECT` und `AGGREGATE`. Die Formeln stehen trotzdem richtig in der Datei, und
-  Excel berechnet sie beim Öffnen. Bis dahin zeigen Vorschau und Modell dort kein Ergebnis. Dasselbe gilt für
-  Arbeitsmappen mit mehr als 20.000 Formeln oder 500.000 Zellen.
+  Excel berechnet sie beim Öffnen. Bis dahin zeigen Vorschau und Modell dort kein Ergebnis. Dasselbe gilt für `TEXT`
+  mit seltenen Zahlenformaten, für `SUBTOTAL` über ausgeblendete Zeilen und für Arbeitsmappen mit mehr als 20.000
+  Formeln oder 500.000 Zellen.
 - Excel-Formeln schreibt das Modell mit englischen Namen. Excel zeigt sie in der eigenen Sprache an. `LET` und
   `LAMBDA` kann der Server lesen, aber nicht neu schreiben.
 - Arbeitsmappen mit mehr als 2 Millionen Zellen werden abgelehnt.

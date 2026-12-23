@@ -18,6 +18,7 @@ internal sealed partial class Calculator
     private const int MaxFormulas = 20_000;
     private const int MaxCells = 500_000;
     private const long MaxVisits = 50_000_000;
+    private const int MaxArray = 100_000;
 
     /// <summary>Funktionen, die ClosedXML 0.105 berechnet.</summary>
     private static readonly HashSet<string> Calculable = new("""
@@ -33,6 +34,23 @@ internal sealed partial class Calculator
         SERIESSUM SIGN SIN SINH SQRT SQRTPI STDEV STDEV.P STDEV.S STDEVA STDEVP STDEVPA SUBSTITUTE SUBTOTAL SUM
         SUMIF SUMIFS SUMPRODUCT SUMSQ T TAN TANH TEXT TEXTJOIN TIME TIMEVALUE TODAY TRANSPOSE TRIM TRUE TRUNC
         TYPE UPPER VALUE VAR VAR.P VAR.S VARA VARP VARPA VLOOKUP WEEKDAY WEEKNUM WORKDAY YEAR YEARFRAC
+        """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Funktionen, die ganze Bereiche annehmen. Alle anderen erwarten einzelne Werte.</summary>
+    private static readonly HashSet<string> TakesRanges = new("""
+        AND AVERAGE AVERAGEA AVERAGEIF AVERAGEIFS COLUMN COLUMNS CONCAT COUNT COUNTA COUNTBLANK COUNTIF COUNTIFS DEVSQ GCD GEOMEAN
+        HLOOKUP INDEX ISREF LARGE LCM MATCH MAX MAXA MDETERM MEDIAN MIN MINA MINVERSE MMULT MULTINOMIAL NETWORKDAYS OR
+        PRODUCT RANK RANK.EQ ROW ROWS SERIESSUM SMALL STDEV STDEV.P STDEV.S STDEVA STDEVP STDEVPA SUBTOTAL SUM SUMIF SUMIFS
+        SUMPRODUCT SUMSQ TEXTJOIN TRANSPOSE VAR VAR.P VAR.S VARA VARP VARPA VLOOKUP WORKDAY XLOOKUP XMATCH
+        """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Funktionen, die einen ihrer Bereiche weiterreichen können.</summary>
+    private static readonly HashSet<string> Chooses = new(["IF", "IFS", "IFERROR", "IFNA", "SWITCH", "CHOOSE"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Funktionen, deren Ergebnis vom Beginn der Datumszählung abhängt. ClosedXML kennt nur 1900.</summary>
+    private static readonly HashSet<string> UsesDates = new("""
+        DATE DATEDIF DATEVALUE DAY DAYS360 EDATE EOMONTH ISOWEEKNUM MONTH NETWORKDAYS NOW TEXT TODAY WEEKDAY WEEKNUM WORKDAY YEAR
+        YEARFRAC
         """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
 
     private readonly WorkbookEditor _book;
@@ -115,8 +133,9 @@ internal sealed partial class Calculator
         {
             foreach (var ((row, column), cell) in _sheets[index].Cells)
             {
-                if (cell.Element(Ns.S + "f") is { } formula)
+                if (Formulas.HasFormula(cell))
                 {
+                    var formula = cell.Element(Ns.S + "f")!;
                     var entry = new Entry(index, row, column, cell);
                     // Matrixformeln und Datentabellen füllen mehrere Zellen, das überlässt der Server Excel.
                     entry.IsOpen = formula.Get("t") is "array" or "dataTable" || !Translate(formula.Value, entry);
@@ -154,7 +173,9 @@ internal sealed partial class Calculator
 
         var open = new Stack<Frame>();
         open.Push(new Frame(null, [], new StringBuilder()));
-        foreach (var token in FormulaTokenizer.Split(formula))
+        var tokens = FormulaTokenizer.Split(formula);
+        var operands = Formulas.Operands(tokens);
+        foreach (var (at, token) in tokens.Index())
         {
             var frame = open.Peek();
             switch (token.Part)
@@ -182,10 +203,30 @@ internal sealed partial class Calculator
                         frame.Arguments.Add(frame.Current.ToString());
                     }
 
+                    if (_book.Date1904 && UsesDates.Contains(frame.Function))
+                    {
+                        throw new NotSupportedException();
+                    }
+
+                    // Excel lässt in Teilergebnissen ausgeblendete Zeilen weg, ClosedXML nicht.
+                    if (frame.Function == "SUBTOTAL" && entry.References.Skip(frame.FirstReference).Any(HasHiddenRows))
+                    {
+                        throw new NotSupportedException();
+                    }
+
                     open.Peek().Current.Append(Position(frame, entry) ?? Call(frame.Function, frame.Arguments));
                     break;
                 case FormulaPart.Reference:
-                    frame.Current.Append(Reference(token.Value, entry, depth));
+                    if (at > 1 && tokens[at - 1].Part == FormulaPart.Space && tokens[at - 2].IsOperand)
+                    {
+                        // Das Leerzeichen bildet hier die Schnittmenge zweier Bereiche.
+                        throw new NotSupportedException();
+                    }
+
+                    var isName = depth > 0 && tokens.Count == 1;
+                    var reference = Reference(token.Value, entry, depth);
+                    // Bei einem Namen entscheidet die Formel, die ihn verwendet.
+                    frame.Current.Append(isName ? reference : OwnCell(reference, entry, open, operands.Contains(at)));
                     break;
                 case FormulaPart.Space:
                     frame.Current.Append(' ');
@@ -197,6 +238,51 @@ internal sealed partial class Calculator
         }
 
         return open.Pop().Current.ToString();
+    }
+
+    private bool HasHiddenRows((int Sheet, Area Area) reference) =>
+        _sheets[reference.Sheet].Rows.Any(row => row.Key >= reference.Area.Top && row.Key <= reference.Area.Bottom && row.Value.Flag("hidden"));
+
+    /// <summary>
+    /// Wo Excel einen einzelnen Wert erwartet, nimmt es aus einem Bereich die Zelle der eigenen Zeile oder Spalte.
+    /// ClosedXML rechnet stattdessen mit dem ganzen Bereich, was bei A:A&amp;B:B Minuten dauert und falsch ist.
+    /// </summary>
+    private static string OwnCell(string reference, Entry entry, Stack<Frame> open, bool isOperand)
+    {
+        if (!Formulas.IsCellReference(reference) || entry.References[^1] is not (var sheet, { Size: > 1 } area))
+        {
+            return reference;
+        }
+
+        var functions = open.Select(frame => frame.Function).OfType<string>().ToList();
+        if (functions.Any(Formulas.WorksOnArrays.Contains))
+        {
+            return area.Size > MaxArray || functions.Any(Chooses.Contains) ? throw new NotSupportedException() : reference;
+        }
+
+        if (!isOperand && open.Peek().Function is { } function)
+        {
+            if (TakesRanges.Contains(function))
+            {
+                return reference;
+            }
+
+            if (Chooses.Contains(function))
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        Area? own = area.Left == area.Right && entry.Row >= area.Top && entry.Row <= area.Bottom ? new Area(entry.Row, area.Left, entry.Row, area.Left)
+            : area.Top == area.Bottom && entry.Column >= area.Left && entry.Column <= area.Right ? new Area(area.Top, entry.Column, area.Top, entry.Column)
+            : null;
+        if (own is not { } cell)
+        {
+            throw new NotSupportedException();
+        }
+
+        entry.References[^1] = (sheet, cell);
+        return $"{reference[..(reference.LastIndexOf('!') + 1)]}{cell}";
     }
 
     /// <summary>
@@ -236,6 +322,12 @@ internal sealed partial class Calculator
 
         switch (name)
         {
+            // Ohne den Faktor rundet ClosedXML Werte wie 1,005 ab, die Excel aufrundet. Er ändert nur die 15. Stelle.
+            case "ROUND" when a.Count == 2:
+                return $"ROUND(({a[0]})*1.000000000000001,{a[1]})";
+            // Seltene Formate deutet ClosedXML anders als Excel.
+            case "TEXT" when a.Count != 2 || !UsualFormat().IsMatch(a[1].Trim()):
+                throw new NotSupportedException();
             case "IFNA" when a.Count == 2:
                 return $"IF(ISNA({a[0]}),{a[1]},{a[0]})";
             case "IFS" when a.Count >= 2 && a.Count % 2 == 0:
@@ -258,6 +350,8 @@ internal sealed partial class Calculator
                     : $"INDEX({a[2]},{place})";
             case "XMATCH" when a.Count == 2 || (a.Count == 3 && Is(a[2], "0")):
                 return $"MATCH({a[0]},{a[1]},0)";
+            case "RANK" or "RANK.EQ" when a.Count < 2 || !Formulas.IsCellReference(a[1].Trim()):
+                throw new NotSupportedException();
             case "RANK" or "RANK.EQ" when a.Count == 2 || (a.Count == 3 && Is(a[2], "0")):
                 return $"(COUNTIF({a[1]},\">\"&({a[0]}))+1)";
             case "RANK" or "RANK.EQ" when a.Count == 3 && Is(a[2], "1"):
@@ -482,7 +576,7 @@ internal sealed partial class Calculator
         {
             foreach (var ((row, column), cell) in _sheets[index].Cells)
             {
-                if (cell.Element(Ns.S + "f") is null && Constant(cell) is { } value)
+                if (!Formulas.HasFormula(cell) && Constant(cell) is { } value)
                 {
                     sheets[index].Cell(row, column).Value = value;
                 }
@@ -595,6 +689,10 @@ internal sealed partial class Calculator
     private string Place(Entry entry) => $"{_sheets[entry.Sheet].Name}!{CellRef.Address(entry.Row, entry.Column)}";
 
     private static string Shown(Entry entry) => "=" + Formulas.Display(entry.Cell.Element(Ns.S + "f")!.Value);
+
+    /// <summary>Zahlen wie "#,##0.00 €" und Daten wie "DD.MM.YYYY".</summary>
+    [GeneratedRegex("""^"(([$€] ?)?(#,##)?#*0+(\.[0#]+)?( ?[%€$])?|[dmyhs.: /-]+)"$""", RegexOptions.IgnoreCase)]
+    private static partial Regex UsualFormat();
 
     [GeneratedRegex(@"^([^\[\]!']+)\[(.*)\]$", RegexOptions.Singleline)]
     private static partial Regex StructuredReference();

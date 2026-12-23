@@ -168,6 +168,21 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
     }
 
     [Fact]
+    public async Task Reading_finds_text_in_unusual_places()
+    {
+        var file = server.OpenWebUi.Put("a", "x.docx", ServerFixture.Word($"""
+            <w:p><w:r><w:t xml:space="preserve">vor </w:t></w:r><w:dir w:val="rtl"><w:r><w:t>مرحبا</w:t></w:r><w:bdo w:val="ltr"><w:r><w:t>123</w:t></w:r></w:bdo></w:dir></w:p>
+            <w:p><w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>東京</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>
+            <w:p><w:r><w:drawing><a:p xmlns:a="{Ns.A}"><a:r><a:t>Form</a:t></a:r></a:p></w:drawing></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Seltsam"/></w:pPr><w:r><w:t>Gliederung</w:t></w:r></w:p>
+            """, package => package.Tree("word/styles.xml").Add(Xml.Parse(
+                $"""<w:style xmlns:w="{Ns.W}" w:type="paragraph" w:customStyle="1" w:styleId="Seltsam"><w:name w:val="Seltsam"/><w:pPr><w:outlineLvl w:val="-3"/></w:pPr></w:style>"""))));
+        var text = await server.ReadAsync("read_docx", new { file });
+        Assert.All(["vor مرحبا123", "東京(とうきょう)", "[text box: Form]", "(Seltsam) Gliederung"], part => Assert.Contains(part, text, StringComparison.Ordinal));
+        Assert.DoesNotContain("Outline", await server.ReadAsync("inspect_document", new { file }), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Mistakes_are_explained()
     {
         await server.RefuseAsync("create_docx", new { filename = "x", values = new { a = 1 } }, "need a `template`");
