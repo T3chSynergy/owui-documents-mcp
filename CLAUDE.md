@@ -1,0 +1,61 @@
+# Hinweise für Claude
+
+## Öffentliches Repository
+
+Dieses Repository ist **öffentlich**. Nichts darf hinein, was über die Organisation dahinter etwas Internes verrät oder
+vertraulich ist:
+
+- keine Zugangsdaten, API-Keys, Kennwörter, Zertifikate oder Fingerabdrücke,
+- keine echten Server-, Domänen-, Freigabe- oder Kontonamen, keine IP-Adressen, URLs oder Pfade aus dem Betrieb,
+- keine echten Dokumente oder Vorlagen, auch nicht als Testdaten,
+- keine E-Mail-Adressen oder sonstigen persönlichen Daten.
+
+Das gilt für Code, Doku, Tests, Commit-Nachrichten, PR-Texte und Kommentare. Beispiele nutzen Platzhalter (`FIRMA`,
+`fs01`, `firma.local`).
+
+## Projekt
+
+MCP-Server für Open WebUI ab 0.14.3, mit dem ein Sprachmodell Word-, Excel- und PowerPoint-Dateien liest und erstellt.
+Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](docs/installation-windows.md), Vorlagen:
+[docs/vorlagen.md](docs/vorlagen.md). Technik, Betrieb und Arbeitsweise folgen dem Schwesterprojekt
+[owui-folder-sync](https://github.com/T3chSynergy/owui-folder-sync).
+
+| Teil | Ort |
+| --- | --- |
+| Einstieg, Einstellungen, Zustandsprüfung | `src/OwuiDocumentsMcp/Program.cs`, `DocumentsOptions.cs` |
+| Werkzeuge, wie das Modell sie sieht | `src/OwuiDocumentsMcp/Tools/` |
+| Lesen und Schreiben der Formate | `src/OwuiDocumentsMcp/Excel/`, `Word/`, `PowerPoint/`, gemeinsam: `Office/` |
+| Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
+| Installation | `deploy/windows/` (Windows PowerShell 5.1) |
+
+Entscheidungen, die man dem Code nicht ansieht:
+
+- Dateien werden als Paket aus XML-Teilen bearbeitet. Was der Server nicht kennt, bleibt beim Bearbeiten unverändert.
+  Eine Bibliothek, die das Dokument neu schreibt, würde Diagramme, Formen oder Makro-Verweise verlieren. ClosedXML dient
+  nur zum Rechnen.
+- Meldungen und Beschreibungen für das Modell sind **englisch** und sagen, wie der Aufruf richtig geht. Alles für
+  Menschen (Doku, Protokoll, Skriptausgaben, Kommentare) ist **deutsch**.
+- Der Server hat keinen eigenen Zustand und keine eigenen Rechte. Jeder Aufruf trägt die Sitzung der Person.
+
+## Arbeitsweise
+
+- **Sprache:** Antworten, Doku, Commit-Nachrichten und PR-Texte auf Deutsch. Kurz und verständlich für Admins.
+- **Änderungen** immer über einen Pull Request mit der Vorlage aus `.github/pull_request_template.md`. Doku im selben PR
+  anpassen, wenn sich Verhalten oder Konfiguration ändert.
+- **Mergen nur, wenn der Maintainer es ausdrücklich sagt** und die CI auf dem aktuellen Stand grün ist.
+
+## Prüfungen vor jedem Push
+
+```bash
+dotnet test
+dotnet format --verify-no-changes
+uvx pre-commit run --all-files          # Markdown, YAML, gitleaks …
+```
+
+Erstellte Dateien prüfen die Tests gegen das Schema von Office. Die CI installiert den Server zusätzlich im IIS und
+testet ihn mit einem echten Open WebUI (`OpenWebUiTests`, lokal mit `OWUI_TEST_URL` und `MCP_TEST_URL`).
+
+## Dateiformate
+
+- PowerShell (`.ps1`, `.psd1`): **UTF-8 mit BOM und CRLF**, sonst liest Windows PowerShell 5.1 Umlaute falsch.
+- Alles andere: UTF-8 ohne BOM, LF (siehe `.editorconfig`).

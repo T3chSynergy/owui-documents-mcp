@@ -1,0 +1,317 @@
+# Prüft jeden Pull Request (und Pushes auf main).
+# Die Prüfungen aus .pre-commit-config.yaml lassen sich lokal genauso ausführen.
+# Der Job "Windows (Probe-Installation)" installiert das Artefakt mit dem
+# Installationsskript im IIS und prüft es mit einem echten Open WebUI.
+name: PR-Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  pre-commit:
+    name: Lint & Datei-Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Python einrichten
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: pre-commit-Cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: pre-commit installieren
+        run: python -m pip install pre-commit
+
+      - name: Prüfungen ausführen
+        run: pre-commit run --all-files --show-diff-on-failure --color=always
+
+  dotnet:
+    name: .NET (Tests, Artefakt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Bauen (Warnungen sind Fehler)
+        run: dotnet build -c Release
+
+      - name: Tests
+        run: dotnet test -c Release --no-build
+
+      - name: Formatierung (dotnet format)
+        run: dotnet format --verify-no-changes --no-restore
+
+      - name: Veröffentlichen
+        run: |
+          out="$RUNNER_TEMP/owui-documents-mcp"
+          dotnet publish src/OwuiDocumentsMcp -c Release -o "$out/app"
+          cp deploy/windows/Install-OwuiDocumentsMcp.ps1 LICENSE THIRD-PARTY-NOTICES.md "$out/"
+
+      - name: Artefakt "owui-documents-mcp" (Programm und Installationsskript)
+        uses: actions/upload-artifact@v7
+        with:
+          name: owui-documents-mcp
+          path: ${{ runner.temp }}/owui-documents-mcp
+          retention-days: 90
+
+  windows:
+    name: Windows (Tests, PowerShell-Skript)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: PSScriptAnalyzer
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $findings = Invoke-ScriptAnalyzer -Path deploy/windows -Recurse `
+            -Settings deploy/windows/PSScriptAnalyzerSettings.psd1
+          $findings | Format-Table -AutoSize -Wrap | Out-String -Width 200
+          if ($findings) { exit 1 }
+
+      - name: Syntax unter Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem deploy/windows -Recurse -Include *.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            $parser = [System.Management.Automation.Language.Parser]
+            [void]$parser::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) {
+              $bad++
+              "$($e.Extent.File):$($e.Extent.StartLineNumber): $($e.Message)"
+            }
+          }
+          exit $bad
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Tests unter Windows
+        run: dotnet test -c Release
+
+  windows-install:
+    # Installation wie auf dem Server: Artefakt entpackt, Windows PowerShell 5.1,
+    # IIS mit einer schon vorhandenen Website. Open WebUI läuft daneben aus dem
+    # Python-Paket, mit eigener Datenbank und zwei Testkonten.
+    name: Windows (Probe-Installation im IIS)
+    needs: dotnet
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+    env:
+      OWUI_VERSION: "0.14.3"
+      OWUI_TEST_URL: http://127.0.0.1:8080/
+      MCP_TEST_URL: http://localhost:8099/owui-documents/mcp
+      TEMPLATES: C:\ProgramData\owui-documents-mcp\templates
+      SETTINGS: C:\Program Files\owui-documents-mcp\appsettings.Production.json
+    steps:
+      - name: Repository auschecken (nur für den Test)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Artefakt laden
+        uses: actions/download-artifact@v8
+        with:
+          name: owui-documents-mcp
+          path: ${{ runner.temp }}/owui-documents-mcp
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: uv einrichten
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: IIS und .NET Hosting Bundle installieren
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          # IIS zuerst, sonst trägt das Hosting Bundle das ASP.NET Core Module nicht ein
+          Install-WindowsFeature 'Web-Server', 'Web-Scripting-Tools' | Format-Table
+          $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+          $file = $meta.releases[0].'aspnetcore-runtime'.files | Where-Object name -eq 'dotnet-hosting-win.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-win.exe'
+          Invoke-WebRequest $file.url -OutFile $exe -UseBasicParsing
+          $hash = (Get-FileHash $exe -Algorithm SHA512).Hash
+          if ($hash -ne $file.hash) { throw "Hosting Bundle: falsche SHA512-Summe ($hash)." }
+          $p = Start-Process $exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "Hosting Bundle: Exit-Code $($p.ExitCode)" }
+          & net.exe stop was /y | Out-Null
+          & net.exe start w3svc | Out-Null
+          Write-Host "Hosting Bundle $($meta.releases[0].'aspnetcore-runtime'.version) installiert."
+
+      - name: Erstinstallation in vorhandener Website, Open WebUI noch aus
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $bestand = Join-Path $env:RUNNER_TEMP 'bestand'
+          New-Item -ItemType Directory -Path $bestand -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $bestand 'index.html') -Value 'Bestand'
+          New-Website -Name 'Bestand' -PhysicalPath $bestand -ApplicationPool 'DefaultAppPool' -Port 8099 | Out-Null
+
+          & "$env:RUNNER_TEMP\owui-documents-mcp\Install-OwuiDocumentsMcp.ps1" -SiteName 'Bestand' `
+            -HostName localhost -OpenWebUiUrl http://127.0.0.1:8080
+          if ($LASTEXITCODE -ne 1) { throw "Exit-Code $LASTEXITCODE statt 1, obwohl Open WebUI nicht laeuft." }
+
+          # Der Server laeuft trotzdem und meldet das Problem im Ereignisprotokoll
+          $health = Invoke-RestMethod 'http://localhost:8099/owui-documents/health'
+          if ($health.status -ne 'ok') { throw "health: $($health | ConvertTo-Json)" }
+          $filter = @{ LogName = 'Application'; ProviderName = 'owui-documents-mcp' }
+          $messages = @(Get-WinEvent -FilterHashtable $filter | ForEach-Object { $_.Message })
+          if (-not ($messages -match 'http://127.0.0.1:8080 ist nicht erreichbar')) { throw "$messages" }
+
+          # Die Website bleibt, wie sie war
+          $bindings = @(Get-WebBinding -Name 'Bestand' | ForEach-Object { $_.bindingInformation })
+          if ($bindings -join ',' -ne '*:8099:') { throw "Bindungen der Site geaendert: $($bindings -join ',')" }
+          $root = Invoke-WebRequest 'http://localhost:8099/' -UseBasicParsing
+          if ($root.Content.Trim() -ne 'Bestand') { throw 'Startseite der Site geaendert.' }
+
+          # App-Pool: eigene Identitaet, Dauerbetrieb, nur Leserechte auf die Vorlagen
+          $pool = Get-Item 'IIS:\AppPools\owui-documents-mcp'
+          $preload = (Get-Item 'IIS:\Sites\Bestand\owui-documents').preloadEnabled
+          $state = "$($pool.processModel.identityType), $($pool.startMode), $($pool.processModel.idleTimeout), $preload"
+          if ($state -ne 'ApplicationPoolIdentity, AlwaysRunning, 00:00:00, True') { throw "App-Pool: $state" }
+          $acl = Get-Acl -LiteralPath $env:TEMPLATES
+          $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
+          $access = @($acl.Access | ForEach-Object { "$($_.IdentityReference): $($_.FileSystemRights)" })
+          if (-not $acl.AreAccessRulesProtected -or $access.Count -ne 3) { throw 'Rechte des Vorlagenordners.' }
+          if ($access -notcontains 'IIS APPPOOL\owui-documents-mcp: ReadAndExecute, Synchronize') {
+            throw 'Der App-Pool hat andere Rechte als Lesen.'
+          }
+
+      - name: Open WebUI starten
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'openwebui'
+          $log = Join-Path $dir 'openwebui.log'
+          & cmd.exe /c "uv venv --python 3.12 `"$dir`" 2>&1"
+          & cmd.exe /c "uv pip install --python `"$dir`" open-webui==$env:OWUI_VERSION 2>&1" | Select-Object -Last 3
+          if ($LASTEXITCODE -ne 0) { throw "uv pip install: Exit-Code $LASTEXITCODE" }
+          @(
+            '@echo off'
+            "set DATA_DIR=$dir\data"
+            'set WEBUI_SECRET_KEY=nur-fuer-diesen-test'
+            'set ENABLE_OLLAMA_API=false'
+            'set ENABLE_OPENAI_API=false'
+            'set OFFLINE_MODE=true'
+            'set HF_HUB_OFFLINE=1'
+            'set PYTHONUTF8=1'
+            "cd /d `"$dir`""
+            "`"$dir\Scripts\open-webui.exe`" serve --host 127.0.0.1 --port 8080 > `"$log`" 2>&1"
+          ) | Set-Content -LiteralPath "$dir\start.cmd" -Encoding ASCII
+          # Ueber WMI starten: Prozesse aus Start-Process beendet der Runner am Ende des Schritts.
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
+            -Arguments @{ CommandLine = "cmd.exe /c `"$dir\start.cmd`"" }
+          if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create: $($r.ReturnValue)" }
+          for ($i = 0; $i -lt 150; $i++) {
+            try { $version = (Invoke-RestMethod 'http://127.0.0.1:8080/api/version' -TimeoutSec 5).version }
+            catch { Start-Sleep -Seconds 2; continue }
+            Write-Host "Open WebUI $version laeuft."
+            exit 0
+          }
+          Get-Content $log -Tail 50 -ErrorAction SilentlyContinue
+          throw 'Open WebUI startet nicht.'
+
+      - name: Update ohne weitere Angaben
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Von Hand geaendert: Das Update muss beides stehen lassen.
+          $settings = Get-Content -LiteralPath $env:SETTINGS -Raw | ConvertFrom-Json
+          $settings.Documents | Add-Member -NotePropertyName MaxFileMegabytes -NotePropertyValue 60
+          $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:SETTINGS -Encoding UTF8
+          Remove-Item "$env:TEMPLATES\beispiele\praesentation.*"
+          Copy-Item "$env:TEMPLATES\beispiele\angebot.xlsx" "$env:TEMPLATES\eigene.xlsx"
+          $before = (Get-FileHash -LiteralPath $env:SETTINGS).Hash
+
+          & "$env:RUNNER_TEMP\owui-documents-mcp\Install-OwuiDocumentsMcp.ps1" -SiteName 'Bestand' -HostName localhost
+          if ($LASTEXITCODE -ne 0) { throw "Exit-Code $LASTEXITCODE" }
+          if ((Get-FileHash -LiteralPath $env:SETTINGS).Hash -ne $before) { throw 'Einstellungen geaendert.' }
+          $ready = Invoke-RestMethod 'http://localhost:8099/owui-documents/health/ready'
+          if ($ready.openWebUi -ne $env:OWUI_VERSION -or $ready.templates -ne 3) { throw ($ready | ConvertTo-Json) }
+          $page = (Invoke-WebRequest 'http://localhost:8099/owui-documents/' -UseBasicParsing).Content
+          if ($page -notmatch [regex]::Escape($env:MCP_TEST_URL)) { throw "Startseite: $page" }
+
+      - name: Dokumente lesen und erstellen (Open WebUI und IIS)
+        run: |
+          dotnet test tests/OwuiDocumentsMcp.Tests -c Release --filter OpenWebUiTests `
+            --logger "console;verbosity=normal"
+          exit $LASTEXITCODE
+
+      - name: Umzug auf eine eigene Website mit HTTPS
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $hostName = 'owui-documents.test'
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`r`n127.0.0.1 $hostName"
+          $cert = New-SelfSignedCertificate -DnsName $hostName -CertStoreLocation Cert:\LocalMachine\My
+          $root = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+          $root.Open('ReadWrite'); $root.Add($cert); $root.Close()
+          $install = "$env:RUNNER_TEMP\owui-documents-mcp\Install-OwuiDocumentsMcp.ps1"
+
+          # Zwei Adressen im selben App-Pool gehen nicht. Das Skript bricht ab, bevor es etwas aendert.
+          $message = ''
+          try { & $install -HostName $hostName -CertificateThumbprint $cert.Thumbprint }
+          catch { $message = "$_" }
+          if ($message -notmatch 'Bestand/owui-documents') { throw "Keine Warnung vor der alten Adresse: $message" }
+
+          Remove-WebApplication -Site 'Bestand' -Name 'owui-documents'
+          foreach ($run in 1, 2) {
+            & $install -HostName $hostName -CertificateThumbprint $cert.Thumbprint
+            if ($LASTEXITCODE -ne 0) { throw "Lauf ${run}: Exit-Code $LASTEXITCODE" }
+          }
+          $ready = Invoke-RestMethod "https://$hostName/health/ready"
+          if ($ready.status -ne 'ok') { throw ($ready | ConvertTo-Json) }
+
+      - name: Diagnose bei Fehlern
+        if: failure()
+        run: |
+          Get-Content "$env:RUNNER_TEMP\openwebui\openwebui.log" -Tail 60 -ErrorAction SilentlyContinue
+          Get-Content -LiteralPath $env:SETTINGS -ErrorAction SilentlyContinue
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application' } -MaxEvents 200 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'owui|AspNetCore|\.NET Runtime|IIS' } |
+            Format-List TimeCreated, ProviderName, LevelDisplayName, Message | Out-String -Width 200

@@ -24,6 +24,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Die Beispielvorlagen kopiert das Installationsskript bei der ersten Installation in den Vorlagenordner. -->
+    <Content Include="..\..\templates\**" LinkBase="templates" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="OwuiDocumentsMcp.Tests" />
   </ItemGroup>
 

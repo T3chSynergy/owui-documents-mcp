@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.Versioning;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.EventLog;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -15,6 +17,11 @@ CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
 var builder = WebApplication.CreateBuilder(args);
 var version = Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
+
+if (OperatingSystem.IsWindows() && builder.Environment.IsProduction())
+{
+    LogToOwnSource(builder.Services);
+}
 
 builder.Services.AddOptions<DocumentsOptions>().BindConfiguration(DocumentsOptions.Section).ValidateDataAnnotations().ValidateOnStart();
 builder.Services.AddHttpContextAccessor();
@@ -80,5 +87,11 @@ app.MapGet("/health/ready", async (OpenWebUiClient openWebUi, TemplateStore temp
 
 app.Run();
 
-/// <summary>Für WebApplicationFactory in den Tests.</summary>
-public partial class Program;
+/// <summary>Öffentlich für WebApplicationFactory in den Tests.</summary>
+public partial class Program
+{
+    /// <summary>Warnungen und Fehler stehen im Ereignisprotokoll unter eigenem Namen. Die Quelle legt das Installationsskript an.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void LogToOwnSource(IServiceCollection services) =>
+        services.Configure<EventLogSettings>(settings => settings.SourceName = "owui-documents-mcp");
+}
