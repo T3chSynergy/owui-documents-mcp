@@ -116,12 +116,14 @@ internal static class DocumentService
     public static DocumentResult CreateDocx(CreateDocxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
     {
         var hasContent = !string.IsNullOrWhiteSpace(input.Content);
-        if (!hasContent && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        var inserts = input.Insert ?? [];
+        if (!hasContent && inserts.Count == 0 && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
         {
-            throw new DocumentException("Pass `content` as Markdown, or `values` or `replace` together with `template`.");
+            throw new DocumentException("Pass `content` as Markdown, or `insert`, `values` or `replace` together with `template`.");
         }
 
         ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        ExpectSource(source, inserts.Count > 0, "`insert` needs a `template`, the file that is extended.");
         var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language);
         var values = new Values(input.Values);
         var notes = new List<string>();
@@ -131,6 +133,17 @@ internal static class DocumentService
             var (tokens, controls) = editor.Parts.Fillable();
             keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
             var hadContent = editor.HasContent;
+            if (inserts.Count > 0)
+            {
+                if (input.KeepTemplateContent == false)
+                {
+                    throw new DocumentException("`insert` extends the existing text, so it does not go with keep_template_content=false.");
+                }
+
+                keeps = true;
+                editor.Reserve(inserts.Select(insert => (insert.AfterBlock, insert.Content)));
+            }
+
             if (!keeps && (hasContent || input.KeepTemplateContent == false))
             {
                 editor.Clear();
@@ -143,7 +156,7 @@ internal static class DocumentService
             marker = hasContent && editor.HasMarker("content");
             if (keeps && hasContent && hadContent && !marker)
             {
-                notes.Add("The new content follows after the existing one. keep_template_content=false replaces it.");
+                notes.Add("The new content follows after the existing one. `insert` puts it elsewhere, keep_template_content=false replaces the existing text.");
             }
 
             if (marker)
@@ -158,6 +171,12 @@ internal static class DocumentService
         if (hasContent && !marker)
         {
             editor.Append(input.Content!, wholeDocument: source is null || !keeps);
+        }
+
+        editor.Insert();
+        if (source is not null && (hasContent || inserts.Count > 0) && editor.RefreshFields())
+        {
+            notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");
         }
 
         var result = new DocumentResult(editor.Save(input.Title));

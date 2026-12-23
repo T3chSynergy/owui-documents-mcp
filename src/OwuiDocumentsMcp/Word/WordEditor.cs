@@ -1,10 +1,11 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using OwuiDocumentsMcp.Office;
 
 namespace OwuiDocumentsMcp.Word;
 
 /// <summary>Erstellt Word-Dokumente aus Markdown und füllt Word-Vorlagen.</summary>
-internal sealed class WordEditor
+internal sealed partial class WordEditor
 {
     private const int TwipsPerCm = 567;
     private const int EmuPerTwip = 635;
@@ -237,6 +238,195 @@ internal sealed class WordEditor
         return counts;
     }
 
+    // Mitten im Dokument einfügen
+
+    /// <summary>Eine Stelle, an der neuer Text entsteht. Absatz und Tabelle in der Nähe zeigen, wie er aussehen soll.</summary>
+    private sealed record Place(XElement Anchor, XElement? Before, string Markdown, XElement? Sample, XElement? SampleTable);
+
+    private readonly List<Place> _places = [];
+
+    /// <summary>
+    /// Merkt sich die Stellen für neuen Text. Das geschieht vor allen anderen Änderungen, weil die Nummern der Blöcke
+    /// für das Dokument gelten, wie das Modell es gelesen hat.
+    /// </summary>
+    public void Reserve(IEnumerable<(int AfterBlock, string Markdown)> texts)
+    {
+        var blocks = Parts.Blocks();
+        // Von hinten nach vorn, damit mehrere Texte an derselben Stelle in der Reihenfolge ihrer Nummern stehen.
+        foreach (var text in texts.GroupBy(text => text.AfterBlock).OrderByDescending(group => group.Key))
+        {
+            if (text.Key < 0 || text.Key > blocks.Count)
+            {
+                throw new DocumentException($"insert: after_block must be between 0 and {blocks.Count}, as shown by read_docx.");
+            }
+
+            var anchor = new XElement(W + "p");
+            var before = text.Key == 0 ? null : EndOf(blocks, text.Key);
+            if (before is null)
+            {
+                Parts.Body.AddFirst(anchor);
+            }
+            else
+            {
+                before.AddAfterSelf(anchor);
+                // Der Abschnittswechsel bleibt hinter dem neuen Text, sonst stünde dieser schon auf der nächsten Seite.
+                if (before.Element(W + "pPr")?.Element(W + "sectPr") is { } section && WordParts.PlainText(before).Trim().Length > 0)
+                {
+                    section.Remove();
+                    anchor.Add(new XElement(W + "pPr", section));
+                }
+            }
+
+            var table = blocks.Where(block => block.IsTable).MinBy(block => Math.Abs(block.Number - text.Key))?.Node;
+            _places.Add(new Place(anchor, before, string.Join("\n\n", text.Select(entry => entry.Markdown)), Sample(blocks, text.Key), table));
+        }
+    }
+
+    /// <summary>Schreibt den vorgemerkten Text an seine Stellen.</summary>
+    public void Insert()
+    {
+        foreach (var (anchor, before, markdown, sample, table) in _places)
+        {
+            var style = sample is null ? null : Parts.Styles.OfParagraph(sample);
+            var layout = Copied(sample?.Element(W + "pPr"), SampleLayout);
+            var (font, tableFont) = (Font(sample), Font(table ?? sample));
+            new MarkdownRenderer(this, Parts.Main, anchor, style is { IsDefault: false } ? style : null, layout).Render(markdown, wholeDocument: false);
+            var added = anchor.ElementsBeforeSelf().Reverse().TakeWhile(node => node != before).ToList();
+            foreach (var paragraph in added.SelectMany(node => node.DescendantsAndSelf(W + "p")).Where(p => Parts.Styles.HeadingLevel(p) is null))
+            {
+                Dress(paragraph, paragraph.Parent!.Name == W + "tc" ? tableFont : font);
+            }
+
+            if (anchor.Element(W + "pPr")?.Element(W + "sectPr") is { } section && (added.FirstOrDefault() ?? before) is { } last)
+            {
+                section.Remove();
+                MarkdownRenderer.Property(last, section);
+            }
+
+            anchor.Remove();
+        }
+
+        _places.Clear();
+    }
+
+    private static readonly string[] SampleLayout = ["bidi", "spacing", "ind", "jc"];
+
+    private static readonly string[] SampleFont = ["rFonts", "color", "sz", "szCs", "lang"];
+
+    /// <summary>Die Schrift des längsten Textabschnitts.</summary>
+    private static List<XElement> Font(XElement? sample) =>
+        Copied(sample?.Descendants(W + "r").Where(run => run.Elements(W + "t").Any()).MaxBy(run => run.Elements(W + "t").TextOf().Length)?.Element(W + "rPr"), SampleFont);
+
+    private static void Dress(XElement paragraph, List<XElement> font)
+    {
+        foreach (var run in paragraph.Descendants(W + "r").Where(run => run.Element(W + "rPr")?.Element(W + "rStyle") is null))
+        {
+            foreach (var property in font.Where(property => run.Element(W + "rPr")?.Element(property.Name) is null))
+            {
+                MarkdownRenderer.RunProperty(run, new XElement(property));
+            }
+        }
+    }
+
+    private static List<XElement> Copied(XElement? properties, string[] names) =>
+        [.. names.Select(name => properties?.Element(W + name)).OfType<XElement>()];
+
+    /// <summary>
+    /// Das Element, hinter dem neuer Text stehen darf. Er gehört nicht in ein Verzeichnis, das Word neu erstellt, nicht
+    /// in ein Feld über mehrere Absätze und nicht in eine Textmarke, die mit dem Block endet.
+    /// </summary>
+    private XElement EndOf(List<WordBlock> blocks, int number)
+    {
+        static int Open(WordBlock block) =>
+            block.Node.Descendants(W + "fldChar").Sum(mark => mark.Get(W + "fldCharType") switch { "begin" => 1, "end" => -1, _ => 0 });
+
+        var depth = blocks.Take(number).Sum(Open);
+        var last = number;
+        while (depth > 0 && last < blocks.Count)
+        {
+            depth += Open(blocks[last]);
+            last++;
+        }
+
+        var node = blocks[(depth > 0 ? number : last) - 1].Node;
+        foreach (var outer in node.Ancestors().TakeWhile(parent => parent != Parts.Body).ToList())
+        {
+            var isBuiltByWord = outer.Name == W + "sdt" && outer.Element(W + "sdtPr")?.Element(W + "docPartObj") is not null;
+            if (isBuiltByWord || !node.ElementsAfterSelf().Any())
+            {
+                node = outer;
+            }
+        }
+
+        while (node.ElementsAfterSelf().FirstOrDefault() is { } next && next.Name.LocalName.EndsWith("End", StringComparison.Ordinal))
+        {
+            node = next;
+        }
+
+        return node;
+    }
+
+    /// <summary>Der nächste gewöhnliche Absatz. Er zeigt, wie der Text an dieser Stelle aussieht.</summary>
+    private XElement? Sample(List<WordBlock> blocks, int number)
+    {
+        var near = blocks.Where(block => !block.IsTable && Math.Abs(block.Number - number) <= 30 && IsPlain(block.Node))
+            .OrderBy(block => Math.Abs(block.Number - number)).ToList();
+        return (near.Find(block => WordParts.PlainText(block.Node).Length >= 40) ?? near.FirstOrDefault())?.Node;
+    }
+
+    private bool IsPlain(XElement paragraph)
+    {
+        var chain = Parts.Styles.Chain(Parts.Styles.OfParagraph(paragraph)).ToList();
+        return WordParts.OwnTextNodes(paragraph).TextOf().Trim().Length > 0
+            && chain.Select(style => style.Node).Prepend(paragraph).All(node => node.Element(W + "pPr")?.Element(W + "numPr") is null)
+            && Parts.Styles.HeadingLevel(paragraph) is null
+            && !chain.Any(style => SpecialStyle().IsMatch(style.Name))
+            && !paragraph.Ancestors(W + "sdt").Any();
+    }
+
+    [GeneratedRegex("^(title|subtitle|caption|toc|table of|quote|intense quote|list|header|footer|footnote|endnote|code|html)", RegexOptions.IgnoreCase)]
+    private static partial Regex SpecialStyle();
+
+    /// <summary>
+    /// Bittet Word, Verzeichnisse und Querverweise beim Öffnen neu zu berechnen. Ihr gespeicherter Text passt nach dem
+    /// Ergänzen nicht mehr. Kopf- und Fußzeilen aktualisiert Word ohnehin.
+    /// </summary>
+    public bool RefreshFields()
+    {
+        var hasFields = Parts.Body.Descendants(W + "instrText").Select(node => node.Value)
+            .Concat(Parts.Body.Descendants(W + "fldSimple").Select(node => node.Get(W + "instr") ?? ""))
+            .Any(text => StaleField().IsMatch(text));
+        if (!hasFields || Parts.Part("settings") is not { } settings)
+        {
+            return false;
+        }
+
+        settings.Elements(W + "updateFields").Remove();
+        var node = new XElement(W + "updateFields", new XAttribute(W + "val", "true"));
+        if (settings.Elements().FirstOrDefault(child => AfterUpdateFields.Contains(child.Name.LocalName)) is { } next)
+        {
+            next.AddBeforeSelf(node);
+        }
+        else
+        {
+            settings.Add(node);
+        }
+
+        return true;
+    }
+
+    [GeneratedRegex(@"^\s*(TOC|REF|PAGEREF|NOTEREF|INDEX|SEQ)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex StaleField();
+
+    /// <summary>Was in settings.xml laut Schema auf updateFields folgt.</summary>
+    private static readonly HashSet<string> AfterUpdateFields =
+    [
+        "hdrShapeDefaults", "footnotePr", "endnotePr", "compat", "docVars", "rsids", "mathPr", "attachedSchema", "themeFontLang",
+        "clrSchemeMapping", "doNotIncludeSubdocsInStats", "doNotAutoCompressPictures", "forceUpgrade", "captions", "readModeInkLockDown",
+        "smartTagType", "schemaLibrary", "shapeDefaults", "doNotEmbedSmartTags", "decimalSymbol", "listSeparator", "docId",
+        "conflictMode", "discardImageEditingData", "defaultImageDpi", "chartTrackingRefBased", "persistentDocumentId",
+    ];
+
     /// <summary>Hängt Markdown an das Ende des Dokuments an.</summary>
     public void Append(string markdown, bool wholeDocument)
     {
@@ -254,16 +444,21 @@ internal sealed class WordEditor
         }
     }
 
-    /// <summary>Breite des Textes auf der Seite in EMU.</summary>
-    public long TextWidth
+    /// <summary>Breite des Textes in EMU, dort wo der Anker steht. Seitenformat und Spalten gelten je Abschnitt.</summary>
+    public long TextWidth(XElement anchor)
     {
-        get
-        {
-            var (size, margins) = (LastSection?.Element(W + "pgSz"), LastSection?.Element(W + "pgMar"));
-            var width = size.Int(W + "w", 21 * TwipsPerCm) - margins.Int(W + "left") - margins.Int(W + "right");
-            return Math.Max(width, 5 * TwipsPerCm) * (long)EmuPerTwip;
-        }
+        var place = anchor.AncestorsAndSelf().FirstOrDefault(node => node.Parent == Parts.Body);
+        var section = place?.ElementsAfterSelf().Prepend(place).Select(SectionOf).FirstOrDefault(node => node is not null) ?? LastSection;
+        var (size, margins, columns) = (section?.Element(W + "pgSz"), section?.Element(W + "pgMar"), section?.Element(W + "cols"));
+        var width = size.Int(W + "w", 21 * TwipsPerCm) - margins.Int(W + "left") - margins.Int(W + "right");
+        var count = Math.Clamp(columns.Int(W + "num", 1), 1, 10);
+        width = (width - ((count - 1) * columns.Int(W + "space", 720))) / count;
+        return Math.Max(width, 5 * TwipsPerCm) * (long)EmuPerTwip;
     }
+
+    /// <summary>Der Abschnitt, der mit diesem Element des Textkörpers endet.</summary>
+    private static XElement? SectionOf(XElement node) =>
+        node.Name == W + "sectPr" ? node : node.DescendantsAndSelf(W + "p").Select(p => p.Element(W + "pPr")?.Element(W + "sectPr")).FirstOrDefault(found => found is not null);
 
     /// <summary>In Word sind Zeilenumbrüche und Tabulatoren Elemente, keine Zeichen.</summary>
     public static void SplitLines(XElement node)

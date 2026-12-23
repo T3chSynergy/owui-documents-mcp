@@ -10,7 +10,13 @@ using OwuiDocumentsMcp.Office;
 namespace OwuiDocumentsMcp.Word;
 
 /// <summary>Setzt Markdown in Word-Absätze und -Tabellen um und fügt sie vor einem Ankerelement ein.</summary>
-internal sealed partial class MarkdownRenderer(WordEditor editor, string part, XElement anchor, WordStyle? baseStyle)
+/// <param name="editor">Das Dokument.</param>
+/// <param name="part">Teil des Pakets, in dem der Anker steht.</param>
+/// <param name="anchor">Vor diesem Element entsteht der Text.</param>
+/// <param name="baseStyle">Formatvorlage für gewöhnliche Absätze.</param>
+/// <param name="layout">Zusätzliche Eigenschaften gewöhnlicher Absätze, z. B. Blocksatz.</param>
+internal sealed partial class MarkdownRenderer(
+    WordEditor editor, string part, XElement anchor, WordStyle? baseStyle, IReadOnlyList<XElement>? layout = null)
 {
     private static readonly XNamespace W = Ns.W;
 
@@ -129,7 +135,7 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
         return paragraph;
     }
 
-    private static void Property(XElement paragraph, XElement property)
+    public static void Property(XElement paragraph, XElement property)
     {
         var properties = paragraph.Element(W + "pPr");
         if (properties is null)
@@ -187,7 +193,13 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
         }
         else
         {
-            Inline(Paragraph(), block.Inline, default);
+            var paragraph = Paragraph();
+            foreach (var property in layout ?? [])
+            {
+                Property(paragraph, new XElement(property));
+            }
+
+            Inline(paragraph, block.Inline, default);
         }
     }
 
@@ -308,7 +320,7 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
         var columns = rows[0].Count;
         var lengths = Enumerable.Range(0, columns)
             .Select(column => rows.Where(row => column < row.Count).Max(row => Math.Min(CellInline(row[column]).Sum(inline => MarkdownText.Plain(inline).Length), 60)) + 4).ToList();
-        var width = editor.TextWidth / 635;
+        var width = editor.TextWidth(anchor) / 635;
         var widths = lengths.Select(length => width * length / lengths.Sum()).ToList();
 
         var style = editor.Style(StyleKind.Table, "table", TableStyles());
@@ -328,6 +340,12 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
                     W + "tblLook", Attribute("val", "04A0"), Attribute("firstRow", 1), Attribute("lastRow", 0), Attribute("firstColumn", 0),
                     Attribute("lastColumn", 0), Attribute("noHBand", 0), Attribute("noVBand", 1))),
             new XElement(W + "tblGrid", widths.Select(size => new XElement(W + "gridCol", Attribute("w", size)))));
+        if ((anchor.PreviousNode as XElement)?.Name == W + "tbl")
+        {
+            // Zwei Tabellen ohne Absatz dazwischen würden in Word zu einer.
+            SpaceAfter(Paragraph(), 4);
+        }
+
         anchor.AddBeforeSelf(node);
 
         for (var index = 0; index < rows.Count; index++)
@@ -471,7 +489,7 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
 
     private static XElement Root(XElement node) => node.AncestorsAndSelf().Last();
 
-    private static void RunProperty(XElement run, XElement property)
+    public static void RunProperty(XElement run, XElement property)
     {
         var properties = run.Element(W + "rPr");
         if (properties is null)
@@ -506,7 +524,7 @@ internal sealed partial class MarkdownRenderer(WordEditor editor, string part, X
         var data = editor.Images[link.Url ?? ""];
         var info = ImageInfo.Read(data);
         // Höchstens so breit wie der Text und 20 cm hoch.
-        var scale = Math.Min(1.0, Math.Min((double)editor.TextWidth / info.WidthEmu, 7_200_000.0 / info.HeightEmu));
+        var scale = Math.Min(1.0, Math.Min((double)editor.TextWidth(anchor) / info.WidthEmu, 7_200_000.0 / info.HeightEmu));
         var (width, height) = ((long)(info.WidthEmu * scale), (long)(info.HeightEmu * scale));
         var package = editor.Parts.Package;
         var name = package.FreeName($"word/media/image{{0}}.{info.Extension}");

@@ -145,6 +145,60 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
     }
 
     [Fact]
+    public async Task Text_goes_between_existing_blocks_and_leaves_them_alone()
+    {
+        var original = ServerFixture.Word("""
+            <w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent>
+              <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Betrieb</w:t></w:r></w:p>
+              <w:p><w:r><w:t>Anhang</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            </w:sdtContent></w:sdt>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Betrieb</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:bookmarkStart w:id="1" w:name="Stelle"/><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:sz w:val="22"/></w:rPr><w:t>Die Sicherungen liegen getrennt vom System und werden getestet.</w:t></w:r></w:p>
+            <w:bookmarkEnd w:id="1"/>
+            <w:p><w:r><w:t xml:space="preserve">Wartung </w:t></w:r><w:ins w:id="2" w:author="Eva"><w:r><w:t>neu</w:t></w:r></w:ins><w:del w:id="3" w:author="Eva"><w:r><w:delText>alt</w:delText></w:r></w:del></w:p>
+            <w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Zelle</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000" w:header="500" w:footer="500" w:gutter="0"/><w:cols w:num="2" w:space="706"/></w:sectPr></w:pPr><w:r><w:t>Ende des Abschnitts</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Anhang</w:t></w:r></w:p>
+            """);
+        var template = server.OpenWebUi.Put("a", "konzept.docx", original);
+        var (answer, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template,
+            insert = new object[]
+            {
+                new { after_block = 7, content = "| A | B |\n|---|---|\n| 1 | 2 |" },
+                new { after_block = 1, content = "Vor dem Text" },
+                new { after_block = 4, content = "## Wiederherstellung\n\nIn **vier** Stunden" },
+                new { after_block = 6, content = "| C |\n|---|\n| 3 |" },
+                new { after_block = 0, content = "Ganz oben" },
+            },
+        });
+
+        // Ohne die neuen Teile ist alles wie vorher, auch die Reihenfolge.
+        string[] added = ["p:Ganz oben", "p:Vor dem Text", "p:Wiederherstellung", "p:In vier Stunden", "tbl:C3", "tbl:AB12", "p:"];
+        IEnumerable<string> Rest(byte[] file) => Body(file).Elements().Select(node => $"{node.Name.LocalName}:{node.Value}").Where(line => !added.Contains(line));
+        Assert.Equal(Rest(original), Rest(data));
+        var nodes = Body(data).Elements().ToList();
+        XElement After(string text) => nodes[nodes.FindIndex(node => node.Value.Contains(text, StringComparison.Ordinal)) + 1];
+
+        Assert.Equal("Ganz oben", nodes[0].Value);
+        Assert.Equal("Vor dem Text", After("TOC").Value); // Im Verzeichnis selbst ginge der Text beim Aktualisieren verloren.
+        Assert.Equal("bookmarkEnd", After("Sicherungen").Name.LocalName);
+        var text = After("Wiederherstellung");
+        Assert.Equal("both", text.Element(W + "pPr")?.Element(W + "jc")?.Get(W + "val"));
+        Assert.All(text.Elements(W + "r"), run => Assert.Equal("Georgia", run.Element(W + "rPr")?.Element(W + "rFonts")?.Get(W + "ascii")));
+        Assert.Equal("p", After("Zelle").Name.LocalName); // Sonst würden beide Tabellen zu einer.
+
+        var section = nodes.Single(node => node.Descendants(W + "sectPr").Any() && node.Name == W + "p");
+        Assert.Equal("AB12", nodes[nodes.IndexOf(section) - 1].Value);
+        Assert.Equal(4600, nodes[nodes.IndexOf(section) - 1].Descendants(W + "gridCol").Sum(column => column.Int(W + "w")), 3.0); // Eine der beiden Spalten.
+
+        Assert.Equal("true", Package.Load(data).Tree("word/settings.xml").Element(W + "updateFields")?.Get(W + "val"));
+        Assert.Contains("update the fields", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Reading_marks_what_is_not_plain_text()
     {
         var file = server.OpenWebUi.Put("a", "x.docx", ServerFixture.Word("""
@@ -189,6 +243,10 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         var file = server.OpenWebUi.Put("a", "x.docx", ServerFixture.Word("<w:p><w:r><w:t>{{a}}</w:t></w:r></w:p>"));
         await server.RefuseAsync("create_docx", new { filename = "x", template = file, values = new { a = new { b = 1 } } }, "Address its fields");
         await server.RefuseAsync("read_xlsx", new { file }, "Use read_docx");
+        var insert = new[] { new { after_block = 2, content = "x" } };
+        await server.RefuseAsync("create_docx", new { filename = "x", insert }, "`insert` needs a `template`");
+        await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file }, "between 0 and 1");
+        await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file, keep_template_content = false }, "extends the existing text");
         await server.RefuseAsync("create_pptx", new { filename = "x", template = file, values = new { a = 1 } }, "Use create_docx");
     }
 

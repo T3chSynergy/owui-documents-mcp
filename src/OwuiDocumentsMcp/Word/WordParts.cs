@@ -3,6 +3,12 @@ using OwuiDocumentsMcp.Office;
 
 namespace OwuiDocumentsMcp.Word;
 
+/// <summary>Ein Absatz oder eine Tabelle des Textkörpers mit der Nummer, unter der das Modell sie kennt.</summary>
+internal sealed record WordBlock(int Number, XElement Node, string? Control)
+{
+    public bool IsTable => Node.Name == Ns.W + "tbl";
+}
+
 /// <summary>Die Teile eines Word-Dokuments, die Lesen und Schreiben gemeinsam brauchen.</summary>
 internal sealed class WordParts
 {
@@ -23,6 +29,36 @@ internal sealed class WordParts
     public WordStyles Styles { get; }
 
     public XElement? Part(string kind) => Package.Related(Main, kind).FirstOrDefault() is { } part ? Package.Tree(part) : null;
+
+    /// <summary>Absätze und Tabellen des Textkörpers, auch die in Steuerelementen, fortlaufend nummeriert ab 1.</summary>
+    public List<WordBlock> Blocks()
+    {
+        var blocks = new List<WordBlock>();
+        AddBlocks(Body, null);
+        return blocks;
+
+        void AddBlocks(XElement parent, string? control)
+        {
+            foreach (var child in parent.Elements())
+            {
+                if (child.Name == Ns.W + "p" || child.Name == Ns.W + "tbl")
+                {
+                    blocks.Add(new WordBlock(blocks.Count + 1, child, control));
+                }
+                else if (child.Name == Ns.W + "sdt")
+                {
+                    if (child.Element(Ns.W + "sdtContent") is { } content)
+                    {
+                        AddBlocks(content, ControlName(child) ?? control);
+                    }
+                }
+                else if (child.Name == Ns.W + "ins" || child.Name == Ns.W + "customXml" || child.Name == Ns.W + "smartTag")
+                {
+                    AddBlocks(child, control);
+                }
+            }
+        }
+    }
 
     /// <summary>Textkörper, Kopf- und Fußzeilen: die Teile, in denen Platzhalter gefüllt werden.</summary>
     public IEnumerable<(string Part, XElement Root)> TextRoots() =>

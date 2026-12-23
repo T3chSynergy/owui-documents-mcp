@@ -18,41 +18,14 @@ internal sealed class WordView
     private readonly OfficeFile _file;
     private readonly WordParts _parts;
     private readonly XElement? _numbering;
-    private readonly List<Block> _blocks = [];
+    private readonly List<WordBlock> _blocks;
 
     public WordView(OfficeFile file)
     {
         _file = file;
         _parts = new WordParts(file.Package);
         _numbering = _parts.Part("numbering");
-        AddBlocks(_parts.Body, null);
-    }
-
-    private sealed record Block(int Number, XElement Node, string? Control)
-    {
-        public bool IsTable => Node.Name == W + "tbl";
-    }
-
-    private void AddBlocks(XElement parent, string? control)
-    {
-        foreach (var child in parent.Elements())
-        {
-            if (child.Name == W + "p" || child.Name == W + "tbl")
-            {
-                _blocks.Add(new Block(_blocks.Count + 1, child, control));
-            }
-            else if (child.Name == W + "sdt")
-            {
-                if (child.Element(W + "sdtContent") is { } content)
-                {
-                    AddBlocks(content, WordParts.ControlName(child) ?? control);
-                }
-            }
-            else if (child.Name == W + "ins" || child.Name == W + "customXml" || child.Name == W + "smartTag")
-            {
-                AddBlocks(child, control);
-            }
-        }
+        _blocks = _parts.Blocks();
     }
 
     public string Overview()

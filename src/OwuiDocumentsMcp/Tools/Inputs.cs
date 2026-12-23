@@ -57,6 +57,9 @@ internal sealed class CreateDocxInput
         + "[[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. One '# ' at the start is the document title")]
     public string? Content { get; init; }
 
+    [Description("New text in the middle of the template file. Everything else in it stays as it is")]
+    public List<InsertInput>? Insert { get; init; }
+
     [Description(Describe.Template)]
     public string? Template { get; init; }
 
@@ -72,6 +75,15 @@ internal sealed class CreateDocxInput
 
     [Description("Title in the file properties")]
     public string? Title { get; init; }
+}
+
+internal sealed class InsertInput
+{
+    [Description("Number of the block it follows, as shown by read_docx for the template file. 0 for the very beginning")]
+    public required int AfterBlock { get; init; }
+
+    [Description("Markdown like `content`. Heading levels as in the document, e.g. '## ' for Heading 2")]
+    public required string Content { get; init; }
 }
 
 internal sealed class CreateXlsxInput

@@ -79,12 +79,15 @@ internal sealed class DocumentTools(
             Create a Word file from Markdown, from a template, or as an edited copy of an existing file.
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
+
+            To add something to an existing document, find the right block with read_docx and use `insert`. Use `replace` to change wording. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {
                 var source = await TemplateAsync(token, input.Template, cancel);
                 // Auch mehrzeilige Werte für Platzhalter dürfen Markdown mit Bildern sein.
-                var texts = (input.Values?.Values.OfType<string>().Where(text => text.Contains('\n', StringComparison.Ordinal)) ?? []).Append(input.Content ?? "");
+                var texts = (input.Values?.Values.OfType<string>().Where(text => text.Contains('\n', StringComparison.Ordinal)) ?? [])
+                    .Concat(input.Insert?.Select(insert => insert.Content) ?? []).Append(input.Content ?? "");
                 var images = await ImagesAsync(token, texts.SelectMany(MarkdownText.ImageReferences), cancel);
                 var result = await RunAsync(() => DocumentService.CreateDocx(input, source, images, _options), cancel);
                 return await StoreAsync(token, input.Filename, OfficeKind.Docx, result, cancel);

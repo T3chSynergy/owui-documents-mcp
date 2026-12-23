@@ -12,7 +12,9 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
   bearbeitbare Diagramme statt Bildern oder nachgebautem Text. Excel-Formeln prüft und berechnet der Server, damit
   das Modell Fehler sofort sieht und korrigieren kann.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
-- **Vorhandene Dateien bearbeiten.** Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+- **Vorhandene Dateien bearbeiten.** In ein Word-Dokument kommt neuer Text an der gewünschten Stelle und im Aussehen
+  seiner Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und nachverfolgte Änderungen. Das
+  Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
 
 ## Funktionsweise
 
@@ -45,6 +47,7 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 
 - „Erkläre mir, wie in der angehängten Kalkulation der Deckungsbeitrag berechnet wird. Stimmen die Formeln?“
 - „Erstelle ein Angebot für die Müller AG über zwei Tage Beratung zu je 1.200 €. Nimm unsere Vorlage.“
+- „Ergänze im angehängten Konzept nach dem Kapitel Datensicherung einen Abschnitt zur Wiederherstellung.“
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
 
 | Werkzeug | Aufgabe |
@@ -82,8 +85,9 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - Excel-Formeln schreibt das Modell mit englischen Namen. Excel zeigt sie in der eigenen Sprache an. `LET` und
   `LAMBDA` kann der Server lesen, aber nicht neu schreiben.
 - Arbeitsmappen mit mehr als 2 Millionen Zellen werden abgelehnt.
-- Das Inhaltsverzeichnis in Word enthält zunächst die Überschriften. Seitenzahlen trägt Word beim Aktualisieren des
-  Verzeichnisses ein.
+- Ein neues Inhaltsverzeichnis in Word enthält zunächst nur die Überschriften. Wird ein Dokument ergänzt, zeigen
+  Verzeichnis und Querverweise zunächst den alten Stand. Word fragt beim Öffnen, ob es die Felder aktualisieren soll.
+- Ergänzungen in Word stehen direkt im Text und sind nicht als nachverfolgte Änderung markiert.
 - Animationen und Pivot-Tabellen kann das Modell nicht neu anlegen. In bearbeiteten Dateien bleiben vorhandene
   erhalten.
 - Eine Sitzung gilt in Open WebUI standardmäßig 15 Minuten. Dauert eine einzelne Antwort länger, schlagen weitere
