@@ -24,7 +24,7 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
         Assert.Equal("owui-documents", client.ServerInfo?.Name);
         var tools = await client.ListToolsAsync();
         Assert.Equal(
-            ["create_docx", "create_pptx", "create_xlsx", "inspect_document", "list_templates", "read_docx", "read_pptx", "read_xlsx", "view_images"],
+            ["create_docx", "create_pptx", "create_xlsx", "inspect_document", "list_templates", "read_docx", "read_pptx", "read_xlsx", "view_images", "view_slides"],
             tools.Select(tool => tool.Name).Order());
         foreach (var tool in tools)
         {
@@ -93,6 +93,7 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
             ["read_docx"] = new { file = "geschaeftsbrief" },
             ["read_pptx"] = new { file = "praesentation" },
             ["view_images"] = new { file = "praesentation" },
+            ["view_slides"] = new { file = "praesentation" },
             ["create_docx"] = new { filename = "x", content = "x" },
             ["create_xlsx"] = new { filename = "x" },
             ["create_pptx"] = new { filename = "x" },

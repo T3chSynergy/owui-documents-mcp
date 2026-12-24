@@ -168,7 +168,8 @@ internal sealed class ChartBuilder
             C("numFmt", At("formatCode", kind == "valAx" ? NumberFormat ?? "General" : "General"), At("sourceLinked", kind == "valAx" && NumberFormat is not null ? 0 : 1)),
             Value("majorTickMark", "none"),
             Value("minorTickMark", "none"),
-            Value("tickLblPos", "nextTo"),
+            // Am Rand statt an der Nulllinie, sonst stehen die Rubriken bei negativen Werten in den Säulen.
+            Value("tickLblPos", kind == "catAx" ? "low" : "nextTo"),
             Value("crossAx", cross),
             Value("crosses", Type == "bar" && kind == "valAx" ? "max" : "autoZero"),
             rest);

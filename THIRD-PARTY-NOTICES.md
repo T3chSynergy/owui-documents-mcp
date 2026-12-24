@@ -24,6 +24,12 @@ Die leeren Grunddateien `blank.docx` und `blank.pptx` in `src/OwuiDocumentsMcp/R
 und PowerPoint bauen auf den Standardvorlagen von [python-docx](https://github.com/python-openxml/python-docx) und
 [python-pptx](https://github.com/scanny/python-pptx) auf.
 
+Die Formen in `src/OwuiDocumentsMcp/Resources/shapes.xml` stammen aus der Datei `presetShapeDefinitions.xml` von
+[Apache POI](https://poi.apache.org) 5.2.5 (Apache-2.0) und entsprechen dem Standard ECMA-376. Sie sind gekürzt, und in der
+Form „pie“ sind zwei vertauschte Seiten berichtigt. Hinweis von Apache POI: „Apache POI, Copyright 2003-2023 The Apache
+Software Foundation. This product includes software developed at The Apache Software Foundation
+(<https://www.apache.org/>).“
+
 ## Lizenztexte
 
 ### MIT (python-docx, python-pptx und die oben genannten Bibliotheken)
@@ -111,6 +117,6 @@ accept the license, do not use the software.
    change. To the extent permitted under your local laws, the contributors exclude the implied warranties of
    merchantability, fitness for a particular purpose and non-infringement.
 
-### Apache-2.0 (MCP C# SDK, SixLabors.Fonts)
+### Apache-2.0 (MCP C# SDK, SixLabors.Fonts, Formen aus Apache POI)
 
 Der Text der Lizenz steht unter <https://www.apache.org/licenses/LICENSE-2.0>.

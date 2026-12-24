@@ -60,6 +60,15 @@ internal static class PictureConverter
             surface.Canvas.DrawImage(image, new SKRect(0, 0, size.Width, size.Height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
 
+        return Encode(name, surface);
+    }
+
+    /// <summary>Ein Bild zum Zeichnen, höchstens etwa so groß wie angegeben.</summary>
+    public static SKBitmap Load(byte[] data, int longest) => Decode(SvgImage.IsSvg(data) ? SvgImage.ToPng(data) : data, longest, out _, out _);
+
+    /// <summary>PNG, bei Fotos JPEG, weil ein PNG dann mehrere MB groß würde.</summary>
+    public static Picture Encode(string name, SKSurface surface)
+    {
         using var pixels = surface.PeekPixels()!;
         using var png = pixels.Encode(SKEncodedImageFormat.Png, 100)!;
         if (png.Size <= MaxPngBytes)

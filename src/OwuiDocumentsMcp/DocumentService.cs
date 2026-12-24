@@ -3,6 +3,7 @@ using OwuiDocumentsMcp.Excel;
 using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
 using OwuiDocumentsMcp.PowerPoint;
+using OwuiDocumentsMcp.PowerPoint.Drawing;
 using OwuiDocumentsMcp.Templates;
 using OwuiDocumentsMcp.Tools;
 using OwuiDocumentsMcp.Word;
@@ -123,6 +124,50 @@ internal static class DocumentService
         string Find(string name) =>
             all.FirstOrDefault(part => Path.GetFileName(part).Equals(Path.GetFileName(name.Trim()), StringComparison.OrdinalIgnoreCase))
             ?? throw new DocumentException($"{file.Name} has no image '{name}'. It has: {string.Join(", ", all.Take(50).Select(Path.GetFileName))}");
+    }
+
+    /// <summary>Folien als Bild, damit das Modell sieht, ob alles passt und gut aussieht.</summary>
+    public static Reply ViewSlides(OfficeFile file, ViewSlidesInput input)
+    {
+        var deck = new Presentation(Expect(file, OfficeKind.Pptx, "read").Package);
+        var wanted = deck.Select(input.Slides);
+        if (wanted.Count == 0)
+        {
+            throw new DocumentException($"{file.Name} has no slides.");
+        }
+
+        var lines = new List<string>();
+        var pictures = new List<Picture>();
+        using var painter = new SlidePainter(deck);
+        foreach (var number in wanted.Distinct().Take(MaxImages))
+        {
+            try
+            {
+                var (picture, hints) = painter.Draw(number);
+                pictures.Add(picture);
+                lines.Add($"Slide {number}{(hints.Count > 0 ? $": {string.Join("; ", hints)}" : "")}");
+            }
+            catch (DocumentException problem) when (pictures.Count > 0)
+            {
+                lines.Add($"Slide {number} is missing: {problem.Message}");
+                break;
+            }
+        }
+
+        lines.Insert(0, $"{pictures.Count} of {deck.Slides.Count} slides in {file.Name} follow in this order. If you cannot see them, this model has no vision. Say so and do not guess.");
+        lines.Add("This is a preview drawn without PowerPoint. Layout, colors, text, tables and charts are close to PowerPoint, effects and animations are missing.");
+        if (painter.MissingFonts.Count > 0)
+        {
+            lines.Add($"Fonts not installed on this server: {string.Join(", ", painter.MissingFonts)}. A similar font is used here, so line breaks can differ in PowerPoint.");
+        }
+
+        var rest = wanted.Distinct().Skip(MaxImages).ToList();
+        if (rest.Count > 0)
+        {
+            lines.Add($"Not shown yet: call again with slides='{(string.IsNullOrWhiteSpace(input.Slides) ? $"{rest[0]}-{rest[^1]}" : string.Join(',', rest))}'");
+        }
+
+        return new Reply(string.Join('\n', lines), pictures);
     }
 
     private static OfficeFile Expect(OfficeFile file, OfficeKind kind, string verb) =>

@@ -48,6 +48,15 @@ internal sealed class ReadPptxInput
     public string? Slides { get; init; }
 }
 
+internal sealed class ViewSlidesInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+
+    [Description("Such as '3' or '2-5'. The first ones if left out")]
+    public string? Slides { get; init; }
+}
+
 internal sealed class ViewImagesInput
 {
     [Description(Describe.File)]

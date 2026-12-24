@@ -10,7 +10,7 @@ using OwuiDocumentsMcp.Templates;
 
 namespace OwuiDocumentsMcp.Tools;
 
-/// <summary>Die neun Werkzeuge: holen die Datei aus Open WebUI, lassen sie bearbeiten und legen das Ergebnis dort ab.</summary>
+/// <summary>Die zehn Werkzeuge: holen die Datei aus Open WebUI, lassen sie bearbeiten und legen das Ergebnis dort ab.</summary>
 internal sealed class DocumentTools(
     OpenWebUiClient openWebUi, TemplateStore templates, IOptions<DocumentsOptions> options, IHttpContextAccessor http, ILogger<DocumentTools> log) : IDisposable
 {
@@ -29,7 +29,7 @@ internal sealed class DocumentTools(
 
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
-        Afterwards: check the returned warnings and formula_errors and correct the file if needed. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
+        Afterwards: check the returned warnings and formula_errors and correct the file if needed. If you have vision, look at a new presentation with view_slides and correct slides where text is cut off, overlaps or looks unbalanced. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
         """;
 
     private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -86,6 +86,15 @@ internal sealed class DocumentTools(
             The read tools show the name of each image, such as image3.png. At most {DocumentService.MaxImages} per call.
             """,
             (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ViewImages(file, input), cancel)),
+        Tool<ViewSlidesInput>(
+            "view_slides",
+            "View slides",
+            $"""
+            Look at slides of a PowerPoint file as pictures, to check a presentation you created or to see how a template looks. Needs a model with vision.
+
+            Also names problems such as text that does not fit into its box. At most {DocumentService.MaxImages} slides per call.
+            """,
+            (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ViewSlides(file, input), cancel)),
         Tool<CreateDocxInput>(
             "create_docx",
             "Create Word file",
@@ -250,7 +259,8 @@ internal sealed class DocumentTools(
             answer[key] = value?.DeepClone();
         }
 
-        answer["next_step"] = $"Show the file: display_file(path='{id}') if available, otherwise give the link.";
+        var check = kind == OfficeKind.Pptx ? $"If you have vision, check the look first with view_slides(file='{id}'). " : "";
+        answer["next_step"] = $"{check}Show the file: display_file(path='{id}') if available, otherwise give the link.";
         return answer.ToJsonString(Readable);
     }
 }

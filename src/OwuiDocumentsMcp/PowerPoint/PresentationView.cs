@@ -79,7 +79,7 @@ internal sealed class PresentationView(OfficeFile file)
             return "The presentation has no slides.";
         }
 
-        var numbers = Numbers(wanted, slides.Count);
+        var numbers = _deck.Select(wanted);
         var texts = new List<string>();
         var size = 0;
         foreach (var (index, number) in numbers.Index())
@@ -108,35 +108,6 @@ internal sealed class PresentationView(OfficeFile file)
         }
 
         return string.Join("\n\n", texts);
-    }
-
-    /// <summary>Folienauswahl wie "3", "2-5" oder "1,4-6".</summary>
-    private static List<int> Numbers(string? wanted, int total)
-    {
-        if (string.IsNullOrWhiteSpace(wanted))
-        {
-            return [.. Enumerable.Range(1, total)];
-        }
-
-        var numbers = new List<int>();
-        foreach (var part in wanted.Replace(" ", "", StringComparison.Ordinal).Split(','))
-        {
-            var ends = part.Split('-');
-            if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
-            {
-                throw new DocumentException($"'{wanted}' is not a slide selection such as '3' or '2-5'.");
-            }
-
-            var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
-            if (first < 1 || first > last || last > total)
-            {
-                throw new DocumentException($"Slides {part} do not exist. The presentation has {total} slides.");
-            }
-
-            numbers.AddRange(Enumerable.Range(first, last - first + 1));
-        }
-
-        return numbers;
     }
 
     private bool IsHidden(string slide) => !Package.Tree(slide).Flag("show", fallback: true);

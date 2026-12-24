@@ -45,7 +45,16 @@ internal sealed record Shape(XElement Node)
     /// <summary>Datum, Fußzeile und Foliennummer.</summary>
     public bool IsFurniture => Type is "dt" or "ftr" or "sldNum";
 
-    public XElement? Text => Node.Element(Ns.P + "txBody");
+    public XElement? Text => Node.Element(Node.Name.Namespace + "txBody");
+
+    /// <summary>Lage, Umriss, Füllung und Linie.</summary>
+    public XElement? Format => Node.Element(Node.Name.Namespace + "spPr");
+
+    public bool IsHidden => Common.Flag("hidden");
+
+    /// <summary>Ein Platzhalter, in den noch niemand etwas geschrieben hat.</summary>
+    public bool IsEmptyPlaceholder =>
+        Placeholder is not null && Node.Name.LocalName == "sp" && Text?.Descendants().Any(node => node.Name == Ns.A + "fld" || (node.Name == Ns.A + "t" && node.Value.Length > 0)) != true;
 
     public Box? OwnBox => Box.Of(
         Node.Element(Ns.P + "spPr")?.Element(Ns.A + "xfrm") ?? Node.Element(Ns.P + "xfrm") ?? Node.Element(Ns.P + "grpSpPr")?.Element(Ns.A + "xfrm"));
@@ -121,6 +130,36 @@ internal sealed class Presentation
     /// <summary>Teilenamen der Folien in ihrer Reihenfolge.</summary>
     public IReadOnlyList<string> Slides =>
         [.. (Root.Element(Ns.P + "sldIdLst")?.Elements() ?? []).Select(node => Target(Main, node)).OfType<string>()];
+
+    /// <summary>Nummern der Folien zu einer Auswahl wie "3", "2-5" oder "1,4-6". Ohne Auswahl sind es alle.</summary>
+    public List<int> Select(string? wanted)
+    {
+        var total = Slides.Count;
+        if (string.IsNullOrWhiteSpace(wanted))
+        {
+            return [.. Enumerable.Range(1, total)];
+        }
+
+        var numbers = new List<int>();
+        foreach (var part in wanted.Replace(" ", "", StringComparison.Ordinal).Split(','))
+        {
+            var ends = part.Split('-');
+            if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
+            {
+                throw new DocumentException($"'{wanted}' is not a slide selection such as '3' or '2-5'.");
+            }
+
+            var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
+            if (first < 1 || first > last || last > total)
+            {
+                throw new DocumentException($"Slides {part} do not exist. The presentation has {total} slides.");
+            }
+
+            numbers.AddRange(Enumerable.Range(first, last - first + 1));
+        }
+
+        return numbers;
+    }
 
     private string? Target(string part, XElement node) =>
         Package.Relation(part, node.Get(Ns.R + "id")) is { IsExternal: false } relation && Package.Contains(relation.Target) ? relation.Target : null;

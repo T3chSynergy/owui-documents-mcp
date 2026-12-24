@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using ClosedXML.Excel;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using SkiaSharp;
 
 namespace OwuiDocumentsMcp.Tests;
 
@@ -97,6 +98,14 @@ public sealed class OpenWebUiTests
         Assert.Contains("[image: Diagramm", text, StringComparison.Ordinal);
         var seen = await InvokeAsync(admin, "view_images", new { file = letter });
         Assert.Contains(seen.Content, item => item is EmbeddedResourceBlock { Resource: BlobResourceContents { MimeType: "image/png" } });
+
+        // Auf der Folie steht nur schwarzer Text auf Weiß. Auch hier wäre ohne Schriften nichts zu sehen.
+        (isError, text) = await CallAsync(admin, "create_pptx", new { filename = "Folien", slides = new[] { new { title = "Größe", content = "- Punkt" } } });
+        Assert.False(isError, text);
+        seen = await InvokeAsync(admin, "view_slides", new { file = (string)JsonNode.Parse(text)!["file_id"]! });
+        var slide = (BlobResourceContents)seen.Content.OfType<EmbeddedResourceBlock>().Single().Resource;
+        using var bitmap = SKBitmap.Decode(slide.DecodedData.ToArray());
+        Assert.InRange(bitmap.Pixels.Count(color => color != SKColors.White), 1000, 100_000);
 
         (isError, text) = await CallAsync("abgelaufen", "list_templates", new { });
         Assert.True(isError, text);

@@ -169,6 +169,8 @@ Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'owui-d
 | Der Konnektor lässt sich in Open WebUI nicht speichern oder zeigt keine Werkzeuge | URL ohne `/mcp` am Ende, oder Open WebUI vertraut dem Zertifikat nicht (Schritt 3). |
 | Das Modell meldet, dass keine Anmeldedaten ankommen | Im Konnektor steht die Authentifizierung nicht auf „Sitzung“. |
 | Das Modell meldet mitten in einer langen Antwort eine abgelaufene Sitzung | Eine Sitzung gilt 15 Minuten. Nachricht erneut senden oder in Open WebUI `ACCESS_TOKEN_MAX_AGE` erhöhen. `ENABLE_BEARER_SESSIONS` darf dort nicht auf `false` stehen. |
+| Das Modell sagt, es könne Bilder oder Folien nicht sehen | Das Modell versteht keine Bilder, oder in Open WebUI ist bei ihm die Fähigkeit „Vision“ ausgeschaltet. |
+| Folien sehen im Bild anders aus als in PowerPoint, und das Modell nennt eine fehlende Schrift | Die Schrift auf dem Server installieren, und zwar „für alle Benutzer“. Danach den App-Pool neu starten. |
 | Das Modell benutzt die Werkzeuge nicht | Im Chat unter **+ > Werkzeuge** einschalten. „Function Calling“ darf nicht auf „Legacy“ stehen, und das Modell muss Werkzeuge beherrschen. |
 
 ## Deinstallation

@@ -14,6 +14,8 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
   das Modell Fehler sofort sieht und korrigieren kann.
 - **Bilder und Schaubilder einfügen.** In Word und PowerPoint kommen hochgeladene oder in Open WebUI erzeugte Bilder.
   Ablaufdiagramme und andere Schaubilder schreibt das Modell als Mermaid oder SVG, und der Server zeichnet sie.
+- **Folien ansehen.** Der Server zeichnet Folien als Bild. Ein Modell mit Bildverständnis prüft damit, wie seine
+  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In ein Word-Dokument kommt neuer Text an der gewünschten Stelle und im Aussehen
   seiner Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und nachverfolgte Änderungen. Das
@@ -56,6 +58,7 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Prüfe den angehängten Vertragsentwurf. Schreib Rückfragen als Kommentar und markiere deine Korrekturen.“
 - „Was zeigen die Bildschirmfotos in der angehängten Anleitung? Ergänze danach ein Ablaufdiagramm der Schritte.“
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
+- „Sieh dir die Folien an. Wo ist zu viel Text, und was ist schlecht lesbar? Korrigiere das.“
 
 | Werkzeug | Aufgabe |
 | --- | --- |
@@ -65,13 +68,14 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 | `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Kommentaren und Änderungen |
 | `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten und Notizen |
 | `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
+| `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
 | `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie, mit Überarbeitungen und Kommentaren |
 | `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie |
 | `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie |
 
 Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
-Standard stehen und nicht auf „Legacy“. Für `view_images` braucht es ein Modell, das Bilder versteht. In Open WebUI muss
-bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
+Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
+Open WebUI muss bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
 
 ## Vorlagen
 
@@ -105,6 +109,10 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - **Schaubilder:** Aus Mermaid und SVG wird ein Bild. In Word und PowerPoint lässt es sich nicht mehr in Teilen ändern.
   Nicht jede Schreibweise von Mermaid wird erkannt, das Modell bekommt dann die fehlerhafte Zeile genannt. Einen Canvas
   aus Open WebUI überträgt das Modell, indem es ihn als Mermaid oder SVG nachzeichnet.
+- **Folien als Bild:** Der Server zeichnet sie selbst, ohne PowerPoint. Layout, Farben, Text, Tabellen und Diagramme sind
+  nah am Original, Zeilenumbrüche können leicht abweichen. Es fehlen Animationen, 3D und die meisten Effekte. Was der
+  Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Word und Excel
+  zeigt er nicht als Bild.
 - Animationen und Pivot-Tabellen kann das Modell nicht neu anlegen. In bearbeiteten Dateien bleiben vorhandene
   erhalten.
 - Eine Sitzung gilt in Open WebUI standardmäßig 15 Minuten. Dauert eine einzelne Antwort länger, schlagen weitere

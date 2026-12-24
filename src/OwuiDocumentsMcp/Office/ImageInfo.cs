@@ -12,7 +12,11 @@ internal sealed record ImageInfo(string Extension, string MimeType, int Width, i
 
     public long HeightEmu => (long)(Height / DpiY * EmuPerInch);
 
-    public static ImageInfo Read(byte[] data)
+    public static ImageInfo Read(byte[] data) =>
+        TryRead(data) ?? throw new DocumentException("Only PNG, JPEG, GIF, BMP, WebP and SVG images can be placed in a document.");
+
+    /// <summary>Nichts, wenn das Format unbekannt oder die Datei beschädigt ist.</summary>
+    public static ImageInfo? TryRead(byte[] data)
     {
         ImageInfo? found = null;
         try
@@ -24,9 +28,7 @@ internal sealed record ImageInfo(string Extension, string MimeType, int Width, i
             // Die Datei ist abgeschnitten.
         }
 
-        return found is { Width: > 0, Height: > 0 }
-            ? found
-            : throw new DocumentException("Only PNG, JPEG, GIF, BMP, WebP and SVG images can be placed in a document.");
+        return found is { Width: > 0, Height: > 0 } ? found : null;
     }
 
     private static double Dpi(double value) => value is >= 20 and <= 2400 ? value : 96;

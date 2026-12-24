@@ -26,6 +26,7 @@ Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](d
 | Werkzeuge, wie das Modell sie sieht | `src/OwuiDocumentsMcp/Tools/` |
 | Lesen und Schreiben der Formate | `src/OwuiDocumentsMcp/Excel/`, `Word/`, `PowerPoint/`, gemeinsam: `Office/` |
 | Mermaid und SVG zeichnen, Bilder für das Modell umwandeln | `src/OwuiDocumentsMcp/Images/` |
+| Folien als Bild zeichnen | `src/OwuiDocumentsMcp/PowerPoint/Drawing/`, Formen: `Resources/shapes.xml` |
 | Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
 | Installation | `deploy/windows/` (Windows PowerShell 5.1) |
 
@@ -36,6 +37,9 @@ Entscheidungen, die man dem Code nicht ansieht:
   nur zum Rechnen.
 - Mermaid und SVG kommen als PNG ins Dokument. Office versteht vieles aus SVG nicht und braucht ohnehin ein PNG daneben.
   Das SVG gilt als nicht vertrauenswürdig: `SvgImage` entfernt alles, was etwas nachladen könnte.
+- Folien zeichnet der Server mit eigenem Code. LibreOffice müsste auf dem Server installiert sein, und die freie
+  Bibliothek ShapeCrawler lässt Hintergründe aus Layout und Master weg. Kann der Code etwas nicht zeichnen, sagt er es dem
+  Modell, statt es wegzulassen.
 - Meldungen und Beschreibungen für das Modell sind **englisch** und sagen, wie der Aufruf richtig geht. Alles für
   Menschen (Doku, Protokoll, Skriptausgaben, Kommentare) ist **deutsch**.
 - Der Server hat keinen eigenen Zustand und keine eigenen Rechte. Jeder Aufruf trägt die Sitzung der Person.
