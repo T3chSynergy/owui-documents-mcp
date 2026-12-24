@@ -22,6 +22,8 @@ internal sealed class DocumentTools(
 
         Creating: create_docx, create_xlsx and create_pptx store a new file and return its id. The original is never changed. To edit a file, pass its id as `template`.
 
+        Changing a Word document of the user: with track_changes=true every change stays visible and can be accepted or rejected in Word. Follow what the user said. Use it when others review the document or changes are already tracked in it. If it is unclear what the user wants, ask before creating the file. Remarks, questions and reasons belong in `comments`, not in the text.
+
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
         Afterwards: check the returned warnings and formula_errors and correct the file if needed. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
@@ -80,7 +82,7 @@ internal sealed class DocumentTools(
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
 
-            To add something to an existing document, find the right block with read_docx and use `insert`. Use `replace` to change wording. All the rest of the document stays untouched.
+            To add something to an existing document, find the right block with read_docx and use `insert`. Use `replace` to change wording. `track_changes` marks both for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {

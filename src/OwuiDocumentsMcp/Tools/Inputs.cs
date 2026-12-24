@@ -70,6 +70,13 @@ internal sealed class CreateDocxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
+    [Description("true marks the text from `insert`, `replace` and `content` as tracked changes, which the user accepts or rejects in Word. "
+        + "false writes it directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
+    public bool? TrackChanges { get; init; }
+
+    [Description("Comments in the margin of the document, for remarks, questions and reasons")]
+    public List<CommentInput>? Comments { get; init; }
+
     [Description("Keep the existing text of the template. Decided automatically if left out")]
     public bool? KeepTemplateContent { get; init; }
 
@@ -84,6 +91,21 @@ internal sealed class InsertInput
 
     [Description("Markdown like `content`. Heading levels as in the document, e.g. '## ' for Heading 2")]
     public required string Content { get; init; }
+}
+
+internal sealed class CommentInput
+{
+    [Description("The comment as plain text")]
+    public required string Text { get; init; }
+
+    [Description("Number of the block it belongs to, as shown by read_docx for the template file")]
+    public int? Block { get; init; }
+
+    [Description("The exact words it is about. The whole block if left out. For text that this call adds, pass `quote` without `block`")]
+    public string? Quote { get; init; }
+
+    [Description("Number of an existing comment to answer. No block or quote needed then")]
+    public int? ReplyTo { get; init; }
 }
 
 internal sealed class CreateXlsxInput

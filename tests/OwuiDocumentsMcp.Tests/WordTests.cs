@@ -198,6 +198,176 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         Assert.Contains("update the fields", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
+    /// <summary>Lehnt alle eigenen Änderungen ab, wie es Word tut.</summary>
+    private static void Reject(XElement body, string author)
+    {
+        List<XElement> Own(params string[] names) => [.. body.Descendants().Where(node => names.Contains(node.Name.LocalName) && node.Get(W + "author") == author)];
+
+        Own("ins").Where(mark => mark.Parent!.Name == W + "trPr").ToList().ForEach(mark => mark.Parent!.Parent!.Remove());
+        body.Descendants(W + "tbl").Where(table => !table.Elements(W + "tr").Any()).ToList().ForEach(table => table.Remove());
+        foreach (var change in Own("pPrChange"))
+        {
+            var properties = change.Parent!;
+            var section = properties.Element(W + "sectPr");
+            properties.ReplaceNodes(change.Element(W + "pPr")!.Elements(), section);
+        }
+
+        Own("ins").Where(mark => mark.Parent!.Name != W + "rPr").ToList().ForEach(mark => mark.Remove());
+        foreach (var mark in Own("del"))
+        {
+            mark.Descendants(W + "delText").ToList().ForEach(node => node.Name = W + "t");
+            mark.ReplaceWith(mark.Elements());
+        }
+
+        // Fällt eine Absatzmarke weg, gehört der Text zum folgenden Absatz und übernimmt dessen Format.
+        foreach (var paragraph in Own("ins").Select(mark => mark.Ancestors(W + "p").First()).Reverse())
+        {
+            var next = paragraph.ElementsAfterSelf().FirstOrDefault(node => node.Name == W + "p");
+            var content = paragraph.Elements().Where(node => node.Name != W + "pPr").ToList();
+            if (content.Count > 0 && next!.Element(W + "pPr") is { } properties)
+            {
+                properties.AddAfterSelf(content);
+            }
+            else if (content.Count > 0)
+            {
+                next!.AddFirst(content);
+            }
+
+            paragraph.Remove();
+        }
+    }
+
+    [Fact]
+    public async Task Changes_can_be_tracked_and_rejected()
+    {
+        var original = ServerFixture.Word("""
+            <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>Die Sicherung läuft </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>jede Nacht um zwei</w:t></w:r><w:r><w:t xml:space="preserve"> Uhr.</w:t></w:r></w:p>
+            <w:p><w:ins w:id="7" w:author="Eva"><w:r><w:t>Eva schreibt drei Wörter dazu.</w:t></w:r></w:ins></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>Ende des Abschnitts</w:t></w:r></w:p>
+            <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Schluss</w:t></w:r></w:p>
+            """);
+        var template = server.OpenWebUi.Put("a", "konzept.docx", original);
+        var (answer, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template,
+            track_changes = true,
+            replace = new Dictionary<string, string>
+            {
+                ["Die Sicherung läuft jede Nacht um zwei Uhr."] = "Die Sicherung läuft jeden Abend um zehn Uhr.",
+                ["drei"] = "vier",
+                ["vier Wörter"] = "Wörter",
+            },
+            insert = new object[]
+            {
+                new { after_block = 1, content = "Neu mit [Link](https://example.com)\n\n| A |\n|---|\n| 1 |" },
+                new { after_block = 3, content = "Noch im Abschnitt" },
+            },
+            content = "Ganz am Ende",
+        });
+        Assert.Contains("tracked under the name", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+
+        // Nur die geänderten Wörter sind markiert, und der neue Text gilt nicht als Evas Text.
+        var body = Body(data);
+        var first = body.Elements(W + "p").First();
+        Assert.Equal(["jede Nacht", "zwei"], first.Elements(W + "del").Select(node => node.Value));
+        Assert.Equal(["jeden Abend", "zehn"], first.Elements(W + "ins").Select(node => node.Value));
+        Assert.All(first.Elements(W + "ins"), node => Assert.NotNull(node.Element(W + "r")!.Element(W + "rPr")!.Element(W + "b")));
+        var file = server.OpenWebUi.Put("a", "neu.docx", data);
+        var text = await server.ReadAsync("read_docx", new { file });
+        Assert.All(
+            ["[+Eva schreibt [-drei-]+][+[- -]Wörter dazu.+]", "[+Neu mit +][[+Link+]](https://example.com)", "[+Ganz am Ende+]"],
+            part => Assert.Contains(part, text, StringComparison.Ordinal));
+        Assert.Contains("by KI-Assistent, Eva", await server.ReadAsync("inspect_document", new { file }), StringComparison.Ordinal);
+
+        // Der Abschnittswechsel steht hinter dem neuen Text.
+        Assert.Equal("Noch im Abschnitt", body.Descendants(W + "sectPr").First().Ancestors(W + "p").First().Value);
+
+        static IEnumerable<string> Shape(XElement body) => body.Elements().Select(node =>
+            $"{node.Name.LocalName} {node.Element(W + "pPr")?.Elements().Where(property => property.Name != W + "rPr").Aggregate("", (all, property) => all + property.ToString(SaveOptions.DisableFormatting))} {node.Value}");
+        Reject(body, "KI-Assistent");
+        Assert.Equal(Shape(Body(original)), Shape(body));
+    }
+
+    [Fact]
+    public async Task Tracking_follows_the_document_unless_told_otherwise()
+    {
+        static byte[] File(string setting) => ServerFixture.Word(
+            "<w:p><w:r><w:t>alt</w:t></w:r></w:p>", package => package.Tree("word/settings.xml").AddFirst(Xml.Parse(setting.Replace("/>", $" xmlns:w=\"{Ns.W}\"/>", StringComparison.Ordinal))));
+        var replace = new { alt = "neu" };
+        var tracked = server.OpenWebUi.Put("a", "an.docx", File("<w:trackRevisions/>"));
+        Assert.Contains("Track Changes is switched on", await server.ReadAsync("inspect_document", new { file = tracked }), StringComparison.Ordinal);
+        var (answer, data) = await server.CreateAsync("create_docx", new { filename = "x", template = tracked, replace });
+        Assert.Single(Body(data).Descendants(W + "ins"));
+        Assert.Contains("how the document is set up", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+        (_, data) = await server.CreateAsync("create_docx", new { filename = "x", template = tracked, replace, track_changes = false });
+        Assert.Empty(Body(data).Descendants(W + "ins"));
+
+        var plain = server.OpenWebUi.Put("a", "aus.docx", File("<w:trackRevisions w:val=\"0\"/>"));
+        (answer, data) = await server.CreateAsync("create_docx", new { filename = "x", template = plain, replace });
+        Assert.Empty(Body(data).Descendants(W + "ins"));
+        Assert.Contains("offer a version with track_changes=true", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+        (answer, _) = await server.CreateAsync("create_docx", new { filename = "x", content = "Neu", track_changes = true });
+        Assert.Contains("had no effect", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Comments_are_added_and_answered()
+    {
+        var template = server.OpenWebUi.Put("a", "konzept.docx", ServerFixture.Word("""
+            <w:p><w:r><w:t xml:space="preserve">Die Sicherung läuft </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>jede Nacht</w:t></w:r><w:r><w:t>.</w:t></w:r></w:p>
+            <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Zelle</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:r><w:t>Zelle</w:t></w:r></w:p>
+            """));
+        var (_, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template,
+            insert = new[] { new { after_block = 1, content = "Ganz neuer Satz" } },
+            comments = new object[]
+            {
+                new { block = 1, quote = "läuft **jede Nacht**", text = "Reicht das?\nBitte prüfen." },
+                new { block = 2, text = "Tabelle fehlt" },
+                new { quote = "neuer", text = "Warum neu" },
+            },
+        });
+        var file = server.OpenWebUi.Put("a", "mit.docx", data);
+        var text = await server.ReadAsync("read_docx", new { file });
+        Assert.All(
+            [
+                "Die Sicherung ⟦comment 0: läuft **jede Nacht**⟧.\n    ⟦comment 0 by KI-Assistent, 20", ": Reicht das? Bitte prüfen.⟧",
+                "| ⟦comment 1: Zelle⟧ |", "Ganz ⟦comment 2: neuer⟧ Satz",
+            ],
+            part => Assert.Contains(part, text, StringComparison.Ordinal));
+
+        // Antworten hängen am ersten Kommentar, auch die Antwort auf eine Antwort.
+        (_, data) = await server.CreateAsync("create_docx", new { filename = "x", template = file, comments = new[] { new { reply_to = 0, text = "Ja" } } });
+        file = server.OpenWebUi.Put("a", "antwort.docx", data);
+        (_, data) = await server.CreateAsync("create_docx", new { filename = "x", template = file, comments = new[] { new { reply_to = 3, text = "Danke" } } });
+        Package.Load(data).Tree("word/commentsExtended.xml").Elements().First().Attributes().Single(attribute => attribute.Name.LocalName == "done").Value = "1";
+        file = server.OpenWebUi.Put("a", "danke.docx", data);
+        var overview = await server.ReadAsync("inspect_document", new { file });
+        Assert.Matches("3 by KI-Assistent, [0-9-]+, on block 1, answers 0: Ja", overview);
+        Assert.Matches("4 by KI-Assistent, [0-9-]+, on block 1, answers 0: Danke", overview);
+
+        await server.RefuseAsync("create_docx", new { filename = "x", template, comments = new[] { new { text = "x", quote = "Zelle" } } }, "occurs in 2 paragraphs");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, comments = new[] { new { text = "x", block = 1, quote = "fehlt" } } }, "was not found in this block");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, comments = new[] { new { text = "x", block = 4 } } }, "between 1 and 3");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, comments = new[] { new { text = "x", reply_to = 4 } } }, "has no comments");
+        await server.RefuseAsync("create_docx", new { filename = "x", template = file, comments = new[] { new { text = "x", reply_to = 9 } } }, "Known are 0, 1, 2, 3, 4");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, comments = new[] { new { text = "x" } } }, "needs a place");
+        await server.RefuseAsync("create_docx", new { filename = "x", content = "x", comments = new[] { new { text = "x", block = 1 } } }, "need a `template`");
+    }
+
+    [Theory]
+    [InlineData("Frist 10 Tage", "Frist 14 Tage", "10>14")]
+    [InlineData("rot, grün", "blau, gelb", "rot, grün>blau, gelb")]
+    [InlineData("Ende", "Das Ende naht", ">Das |> naht")]
+    [InlineData("eins zwei drei", "eins drei", "zwei >")]
+    [InlineData("Alles ganz anders hier", "Neu geschrieben, hier", "Alles ganz anders hier>Neu geschrieben, hier")]
+    public void Only_changed_words_are_marked(string before, string after, string expected) =>
+        Assert.Equal(expected, string.Join('|', Word.TextChanges.Between(before, after).Select(change => $"{before[change.Start..change.End]}>{change.Text}")));
+
     [Fact]
     public async Task Reading_marks_what_is_not_plain_text()
     {
@@ -217,7 +387,7 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         var text = await server.ReadAsync("read_docx", new { file });
         Assert.All(["Alt [+neu+][-weg-]", "⟦comment 0: Kommentiert⟧", "| breit | < |"], part => Assert.Contains(part, text, StringComparison.Ordinal));
         var overview = await server.ReadAsync("inspect_document", new { file });
-        Assert.All(["0 by Eva: Stimmt das?", "[3] Kapitel", "1 insertions"], part => Assert.Contains(part, overview, StringComparison.Ordinal));
+        Assert.All(["0 by Eva, on block 2: Stimmt das?", "[3] Kapitel", "1 insertions"], part => Assert.Contains(part, overview, StringComparison.Ordinal));
         Assert.Contains("[3] (Heading 1) # Kapitel", await server.ReadAsync("read_docx", new { file, start_block = 3, block_count = 1 }), StringComparison.Ordinal);
     }
 
@@ -246,7 +416,7 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         var insert = new[] { new { after_block = 2, content = "x" } };
         await server.RefuseAsync("create_docx", new { filename = "x", insert }, "`insert` needs a `template`");
         await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file }, "between 0 and 1");
-        await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file, keep_template_content = false }, "extends the existing text");
+        await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file, keep_template_content = false }, "build on the existing text");
         await server.RefuseAsync("create_pptx", new { filename = "x", template = file, values = new { a = 1 } }, "Use create_docx");
     }
 

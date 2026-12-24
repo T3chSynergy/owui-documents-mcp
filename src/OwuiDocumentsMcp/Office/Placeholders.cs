@@ -83,7 +83,15 @@ internal static partial class Placeholders
     }
 
     /// <summary>Ersetzt wörtlichen Text, etwa um ein fertiges Dokument zu korrigieren. Zählt die Treffer mit.</summary>
-    public static bool ReplaceLiterals(IReadOnlyList<XElement> nodes, IReadOnlyDictionary<string, string> replacements, IDictionary<string, int> counts)
+    /// <param name="nodes">Die Textknoten eines Absatzes.</param>
+    /// <param name="replacements">Alter und neuer Wortlaut.</param>
+    /// <param name="counts">Treffer je altem Wortlaut.</param>
+    /// <param name="replaceSpans">Schreibt den neuen Text, gewöhnlich <see cref="ReplaceSpans"/>.</param>
+    public static bool ReplaceLiterals(
+        IReadOnlyList<XElement> nodes,
+        IEnumerable<KeyValuePair<string, string>> replacements,
+        IDictionary<string, int> counts,
+        Action<IReadOnlyList<XElement>, IEnumerable<(int Start, int End, string Text)>>? replaceSpans = null)
     {
         var changed = false;
         foreach (var (old, text) in replacements)
@@ -100,7 +108,7 @@ internal static partial class Placeholders
                 spans.Add((at, at + old.Length, text));
             }
 
-            ReplaceSpans(nodes, spans);
+            (replaceSpans ?? ReplaceSpans)(nodes, spans);
             counts[old] += spans.Count;
             changed |= spans.Count > 0;
         }

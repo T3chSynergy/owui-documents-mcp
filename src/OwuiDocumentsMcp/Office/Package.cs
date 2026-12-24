@@ -275,6 +275,9 @@ internal sealed class Package
     public string Relate(string part, string kind, string target) =>
         AddRelation(part, $"{Ns.R}/{kind}", RelativePath(part, target), external: false);
 
+    /// <summary>Für Teile, deren Art nicht zum Standard gehört, etwa Antworten auf Kommentare.</summary>
+    public string RelateAs(string part, string type, string target) => AddRelation(part, type, RelativePath(part, target), external: false);
+
     public string RelateExternal(string part, string kind, string address)
     {
         var known = Relations(part).FirstOrDefault(r => r.IsExternal && r.Kind == kind && r.Target == address);

@@ -102,6 +102,7 @@ ersten beiden Werte. Alles andere trägt man bei Bedarf von Hand ein, ein Update
 | `TemplatesDirectory` | `C:\ProgramData\owui-documents-mcp\templates` | Vorlagenordner |
 | `PublicUrl` | leer | Adresse von Open WebUI im Browser. Ohne sie sind Download-Links relativ, was im Chat genügt. |
 | `Language` | `de-DE` | Sprache für die Rechtschreibprüfung in neuen Dokumenten |
+| `ReviewAuthor` | `KI-Assistent` | Name, unter dem Kommentare und markierte Änderungen in Word erscheinen |
 | `MaxFileMegabytes` | `50` | größte Datei, die geladen wird |
 | `MaxUnpackedMegabytes` | `500` | größter Inhalt nach dem Entpacken, Schutz vor präparierten Dateien |
 | `MaxOutputCharacters` | `40000` | längste Antwort eines Lesewerkzeugs. Bei Modellen mit kleinem Kontext verringern. |

@@ -19,6 +19,7 @@ internal sealed class WordView
     private readonly WordParts _parts;
     private readonly XElement? _numbering;
     private readonly List<WordBlock> _blocks;
+    private readonly List<WordComment> _comments;
 
     public WordView(OfficeFile file)
     {
@@ -26,6 +27,7 @@ internal sealed class WordView
         _parts = new WordParts(file.Package);
         _numbering = _parts.Part("numbering");
         _blocks = _parts.Blocks();
+        _comments = Comments.Read(_parts, _blocks);
     }
 
     public string Overview()
@@ -138,18 +140,25 @@ internal sealed class WordView
         static string Joined(XElement node) =>
             string.Join(' ', node.Descendants(W + "p").Select(WordParts.PlainText).Where(text => text.Length > 0));
 
-        var comments = _parts.Part("comments")?.Elements(W + "comment")
-            .Select(node => $"  {node.Get(W + "id")} by {node.Get(W + "author")}: {Joined(node)}").ToList() ?? [];
-        if (comments.Count > 0)
+        if (_comments.Count > 0)
         {
             lines.Add("Comments:");
-            lines.AddRange(comments);
+            lines.AddRange(_comments.Select(comment => $"  {Describe(comment, withBlock: true)}"));
         }
 
-        var (inserted, deleted) = (_parts.Body.Descendants(W + "ins").Count(), _parts.Body.Descendants(W + "del").Count());
-        if (inserted + deleted > 0)
+        var changes = _parts.Body.Descendants().Where(node => (node.Name == W + "ins" || node.Name == W + "del")
+            && node.Parent!.Name != W + "rPr" && node.Parent.Name != W + "trPr").ToList();
+        if (changes.Count > 0)
         {
-            lines.Add($"Tracked changes: {inserted} insertions [+…+], {deleted} deletions [-…-]");
+            var inserted = changes.Count(node => node.Name == W + "ins");
+            var authors = changes.Select(node => node.Get(W + "author")).Where(name => !string.IsNullOrEmpty(name)).Distinct().ToList();
+            lines.Add($"Tracked changes{(authors.Count > 0 ? " by " + string.Join(", ", authors) : "")}: "
+                + $"{inserted} insertions [+…+], {changes.Count - inserted} deletions [-…-]");
+        }
+
+        if (Revisions.AreSwitchedOn(_parts))
+        {
+            lines.Add("Track Changes is switched on, so new changes should be tracked too.");
         }
 
         foreach (var (title, kind, mark) in new[] { ("Footnotes", "footnotes", ""), ("Endnotes", "endnotes", "e") })
@@ -164,6 +173,11 @@ internal sealed class WordView
             }
         }
     }
+
+    private static string Describe(WordComment comment, bool withBlock) =>
+        $"{comment.Id} by {comment.Author}{(comment.Date.Length > 0 ? $", {comment.Date}" : "")}"
+        + $"{(withBlock && comment.Block is { } block ? $", on block {block}" : "")}{(comment.ReplyTo is { } first ? $", answers {first}" : "")}"
+        + $"{(comment.IsResolved ? ", resolved" : "")}: {comment.Text}";
 
     public string Read(int start, int? count, int limit)
     {
@@ -181,6 +195,7 @@ internal sealed class WordView
         var lines = new List<string> { $"Blocks {start} to {end} of {_blocks.Count}. Format: [number] (style) text" };
         var size = 0;
         string? control = null;
+        var comments = _comments.ToLookup(comment => comment.Block);
         foreach (var block in _blocks.Skip(start - 1).Take(end - start + 1))
         {
             string text;
@@ -201,6 +216,7 @@ internal sealed class WordView
                 text = $"[{block.Number}] ({StyleName(block.Node)}{ListInfo(block.Node)}) {(level is { } depth ? new string('#', depth) + " " : "")}{content}";
             }
 
+            text = string.Join('\n', [text, .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
             if (block.Control is not null && block.Control != control)
             {
                 text = $"(content control {block.Control})\n{text}";
@@ -360,7 +376,17 @@ internal sealed class WordView
                         break;
                     case "hyperlink":
                         var target = package.Relation(part, child.Get(Ns.R + "id"))?.Target ?? $"#{child.Get(W + "anchor")}";
-                        Emit($"[{WordParts.PlainText(child)}]({target})");
+                        if (child.Elements().Any(node => node.Name == W + "ins" || node.Name == W + "del"))
+                        {
+                            Emit("[");
+                            Walk(child);
+                            Emit($"]({target})");
+                        }
+                        else
+                        {
+                            Emit($"[{WordParts.PlainText(child)}]({target})");
+                        }
+
                         break;
                     case "ins" or "moveTo":
                         Emit("[+");

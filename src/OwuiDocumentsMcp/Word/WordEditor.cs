@@ -24,15 +24,20 @@ internal sealed partial class WordEditor
     private static readonly string[] Bullets = ["•", "–", "▪"];
 
     private readonly Dictionary<string, string> _roles;
+    private readonly string _author;
+    private Revisions? _revisions;
     private int? _bulletList;
     private int? _numberedList;
     private int _drawings;
 
-    public WordEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, IReadOnlyDictionary<string, string>? roles = null, string language = "de-DE")
+    public WordEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, IReadOnlyDictionary<string, string>? roles = null, string language = "de-DE",
+        string author = "")
     {
         IsBlank = package is null;
         Parts = new WordParts(package ?? Package.Load(Resource.Read("blank.docx")));
         Images = images ?? new Dictionary<string, byte[]>();
+        Comments = new Comments(Parts, author);
+        _author = author;
         _roles = roles is null ? [] : new Dictionary<string, string>(roles, StringComparer.OrdinalIgnoreCase);
         if (IsBlank)
         {
@@ -44,6 +49,8 @@ internal sealed partial class WordEditor
 
     public WordParts Parts { get; }
 
+    public Comments Comments { get; }
+
     public bool IsBlank { get; }
 
     public IReadOnlyDictionary<string, byte[]> Images { get; }
@@ -53,6 +60,9 @@ internal sealed partial class WordEditor
     public bool HasContent => Parts.Body.Elements().Any(node => node.Name != W + "sectPr" && (node.Value.Trim().Length > 0 || node.Descendants(W + "drawing").Any()));
 
     public int NextDrawingId() => ++_drawings;
+
+    /// <summary>Ab jetzt sind ersetzter und eingefügter Text als Überarbeitung markiert.</summary>
+    public void TrackChanges() => _revisions = new Revisions(Parts, _author);
 
     // Formatvorlagen
 
@@ -228,6 +238,17 @@ internal sealed partial class WordEditor
         var counts = replacements.Keys.ToDictionary(key => key, _ => 0);
         foreach (var paragraph in Parts.TextRoots().SelectMany(entry => entry.Root.Descendants(W + "p")).ToList())
         {
+            if (_revisions is not null)
+            {
+                // Jede Ersetzung teilt Textabschnitte, deshalb zählt für die nächste der neue Stand.
+                foreach (var replacement in replacements)
+                {
+                    Placeholders.ReplaceLiterals(WordParts.OwnTextNodes(paragraph), [replacement], counts, _revisions.Replace);
+                }
+
+                continue;
+            }
+
             var nodes = WordParts.OwnTextNodes(paragraph);
             if (Placeholders.ReplaceLiterals(nodes, replacements, counts))
             {
@@ -291,23 +312,32 @@ internal sealed partial class WordEditor
             var layout = Copied(sample?.Element(W + "pPr"), SampleLayout);
             var (font, tableFont) = (Font(sample), Font(table ?? sample));
             new MarkdownRenderer(this, Parts.Main, anchor, style is { IsDefault: false } ? style : null, layout).Render(markdown, wholeDocument: false);
-            var added = anchor.ElementsBeforeSelf().Reverse().TakeWhile(node => node != before).ToList();
+            var added = Added(anchor, before);
             foreach (var paragraph in added.SelectMany(node => node.DescendantsAndSelf(W + "p")).Where(p => Parts.Styles.HeadingLevel(p) is null))
             {
                 Dress(paragraph, paragraph.Parent!.Name == W + "tc" ? tableFont : font);
             }
 
-            if (anchor.Element(W + "pPr")?.Element(W + "sectPr") is { } section && (added.FirstOrDefault() ?? before) is { } last)
+            var isEnd = anchor.ElementsAfterSelf().All(node => node.Name == W + "sectPr");
+            if (anchor.Element(W + "pPr")?.Element(W + "sectPr") is { } section && (added.LastOrDefault() ?? before) is { } last)
             {
+                isEnd = true;
                 section.Remove();
                 MarkdownRenderer.Property(last, section);
             }
 
             anchor.Remove();
+            _revisions?.MarkAsNew(added, isEnd ? before : null);
         }
 
         _places.Clear();
     }
+
+    /// <summary>Was vor dem Anker neu entstanden ist, ohne andere Stellen, die noch auf ihren Text warten.</summary>
+    private List<XElement> Added(XElement anchor, XElement? before) =>
+        [.. anchor.ElementsBeforeSelf().Reverse().TakeWhile(node => node != before).Where(node => !IsPlace(node)).Reverse()];
+
+    private bool IsPlace(XElement node) => _places.Exists(place => place.Anchor == node);
 
     private static readonly string[] SampleLayout = ["bidi", "spacing", "ind", "jc"];
 
@@ -437,7 +467,9 @@ internal sealed partial class WordEditor
             Parts.Body.Add(anchor);
         }
 
+        var before = anchor.ElementsBeforeSelf().LastOrDefault(node => !IsPlace(node));
         new MarkdownRenderer(this, Parts.Main, anchor, null).Render(markdown, wholeDocument);
+        _revisions?.MarkAsNew(Added(anchor, before), before);
         if (end is null)
         {
             anchor.Remove();

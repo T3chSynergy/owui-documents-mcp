@@ -116,28 +116,31 @@ internal static class DocumentService
     public static DocumentResult CreateDocx(CreateDocxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
     {
         var hasContent = !string.IsNullOrWhiteSpace(input.Content);
-        var inserts = input.Insert ?? [];
-        if (!hasContent && inserts.Count == 0 && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        var (inserts, comments) = (input.Insert ?? [], input.Comments ?? []);
+        if (!hasContent && inserts.Count == 0 && comments.Count == 0 && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
         {
-            throw new DocumentException("Pass `content` as Markdown, or `insert`, `values` or `replace` together with `template`.");
+            throw new DocumentException("Pass `content` as Markdown, or `insert`, `replace`, `comments` or `values` together with `template`.");
         }
 
         ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
         ExpectSource(source, inserts.Count > 0, "`insert` needs a `template`, the file that is extended.");
-        var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language);
+        var namesPlaces = comments.Any(comment => comment.Block is not null || comment.ReplyTo is not null);
+        ExpectSource(source, namesPlaces, "`block` and `reply_to` of a comment need a `template`, the file they refer to. Use `quote` for new text.");
+        var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language, options.ReviewAuthor);
         var values = new Values(input.Values);
         var notes = new List<string>();
-        var (keeps, marker) = (true, false);
+        var (keeps, marker, tracks) = (true, false, false);
+        editor.Comments.Plan(comments.Select(comment => new NewComment(comment.Block, comment.Quote, comment.Text, comment.ReplyTo)));
         if (source is not null)
         {
             var (tokens, controls) = editor.Parts.Fillable();
             keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
             var hadContent = editor.HasContent;
-            if (inserts.Count > 0)
+            if (inserts.Count > 0 || namesPlaces)
             {
                 if (input.KeepTemplateContent == false)
                 {
-                    throw new DocumentException("`insert` extends the existing text, so it does not go with keep_template_content=false.");
+                    throw new DocumentException("`insert` and `comments` build on the existing text, so they do not go with keep_template_content=false.");
                 }
 
                 keeps = true;
@@ -165,7 +168,27 @@ internal static class DocumentService
             }
 
             editor.Fill(values, marker ? "content" : null);
+            var changes = keeps && (inserts.Count > 0 || input.Replace is { Count: > 0 } || (hasContent && !marker));
+            tracks = changes && (input.TrackChanges ?? Revisions.AreSwitchedOn(editor.Parts));
+            if (tracks)
+            {
+                editor.TrackChanges();
+                notes.Add($"The changes are tracked under the name '{options.ReviewAuthor}'. The user accepts or rejects them in Word on the Review tab."
+                    + (input.TrackChanges is null ? " This is how the document is set up, track_changes=false leaves them unmarked." : "")
+                    + (input.Values is { Count: > 0 } ? " Filled placeholders are not tracked." : ""));
+            }
+            else if (changes && input.TrackChanges is null && source.Template is null)
+            {
+                notes.Add("The changes are not marked. Say so, and offer a version with track_changes=true if the user may want to review them.");
+            }
         }
+
+        if (input.TrackChanges == true && !tracks)
+        {
+            notes.Add("track_changes had no effect, because no existing text was changed or extended.");
+        }
+
+        editor.Comments.Attach(isLast: false);
 
         var replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
         if (hasContent && !marker)
@@ -174,6 +197,7 @@ internal static class DocumentService
         }
 
         editor.Insert();
+        editor.Comments.Attach(isLast: true);
         if (source is not null && (hasContent || inserts.Count > 0) && editor.RefreshFields())
         {
             notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");

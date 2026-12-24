@@ -19,6 +19,10 @@ public sealed class DocumentsOptions : IValidatableObject
     /// <summary>Sprache neuer Dokumente für die Rechtschreibprüfung.</summary>
     public string Language { get; set; } = "de-DE";
 
+    /// <summary>Name, unter dem Kommentare und Überarbeitungen in Word erscheinen.</summary>
+    [Required, StringLength(100)]
+    public string ReviewAuthor { get; set; } = "KI-Assistent";
+
     [Range(1, 1000)]
     public int MaxFileMegabytes { get; set; } = 50;
 

@@ -15,6 +15,8 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 - **Vorhandene Dateien bearbeiten.** In ein Word-Dokument kommt neuer Text an der gewünschten Stelle und im Aussehen
   seiner Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und nachverfolgte Änderungen. Das
   Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+- **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
+  in Word einzeln annimmt oder ablehnt. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
 
 ## Funktionsweise
 
@@ -48,6 +50,7 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Erkläre mir, wie in der angehängten Kalkulation der Deckungsbeitrag berechnet wird. Stimmen die Formeln?“
 - „Erstelle ein Angebot für die Müller AG über zwei Tage Beratung zu je 1.200 €. Nimm unsere Vorlage.“
 - „Ergänze im angehängten Konzept nach dem Kapitel Datensicherung einen Abschnitt zur Wiederherstellung.“
+- „Prüfe den angehängten Vertragsentwurf. Schreib Rückfragen als Kommentar und markiere deine Korrekturen.“
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
 
 | Werkzeug | Aufgabe |
@@ -57,7 +60,7 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 | `read_xlsx` | Zellen mit Werten, Formeln und Ergebnissen, auf Wunsch mit Formaten |
 | `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Kommentaren und Änderungen |
 | `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten und Notizen |
-| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie, mit Überarbeitungen und Kommentaren |
 | `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie |
 | `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen und Bildern, aus einer Vorlage oder als bearbeitete Kopie |
 
@@ -87,7 +90,10 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - Arbeitsmappen mit mehr als 2 Millionen Zellen werden abgelehnt.
 - Ein neues Inhaltsverzeichnis in Word enthält zunächst nur die Überschriften. Wird ein Dokument ergänzt, zeigen
   Verzeichnis und Querverweise zunächst den alten Stand. Word fragt beim Öffnen, ob es die Felder aktualisieren soll.
-- Ergänzungen in Word stehen direkt im Text und sind nicht als nachverfolgte Änderung markiert.
+- Ob Änderungen in Word markiert sind, entscheidet das Modell nach der Bitte oder es fragt nach. Ohne Angabe gilt, was im
+  Dokument unter „Änderungen nachverfolgen“ eingestellt ist. Gefüllte Platzhalter sind nie markiert.
+- Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
+  schreibt aber keine.
 - Animationen und Pivot-Tabellen kann das Modell nicht neu anlegen. In bearbeiteten Dateien bleiben vorhandene
   erhalten.
 - Eine Sitzung gilt in Open WebUI standardmäßig 15 Minuten. Dauert eine einzelne Antwort länger, schlagen weitere

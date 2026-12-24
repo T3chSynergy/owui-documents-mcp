@@ -28,6 +28,17 @@ internal sealed class WordParts
 
     public WordStyles Styles { get; }
 
+    private int? _marks;
+
+    /// <summary>Eine freie Nummer für Markierungen im Text wie Einfügungen und Löschungen.</summary>
+    public int NextMarkId()
+    {
+        // Manche Programme vergeben zufällige, sehr große Nummern. Dahinter wäre kein Platz mehr.
+        _marks ??= TextRoots().SelectMany(entry => entry.Root.Descendants()).Select(node => node.Int(Ns.W + "id")).Where(id => id < 1_000_000_000).Append(0).Max();
+        _marks++;
+        return _marks.Value;
+    }
+
     public XElement? Part(string kind) => Package.Related(Main, kind).FirstOrDefault() is { } part ? Package.Tree(part) : null;
 
     /// <summary>Absätze und Tabellen des Textkörpers, auch die in Steuerelementen, fortlaufend nummeriert ab 1.</summary>
@@ -65,9 +76,10 @@ internal sealed class WordParts
         Package.Related(Main, "header").Concat(Package.Related(Main, "footer")).Distinct()
             .Select(part => (part, Package.Tree(part))).Prepend((Main, Body));
 
-    /// <summary>Textknoten dieses Absatzes, ohne die von Textfeldern, die in ihm verankert sind.</summary>
+    /// <summary>Textknoten dieses Absatzes, ohne die von verankerten Textfeldern und ohne verschobenen Text am alten Ort.</summary>
     public static List<XElement> OwnTextNodes(XElement paragraph) =>
-        [.. paragraph.Descendants(Ns.W + "t").Where(node => node.Ancestors(Ns.W + "p").First() == paragraph)];
+        [.. paragraph.Descendants(Ns.W + "t")
+            .Where(node => node.Ancestors().TakeWhile(outer => outer != paragraph).All(outer => outer.Name != Ns.W + "p" && outer.Name != Ns.W + "moveFrom"))];
 
     public static string PlainText(XElement paragraph) => paragraph.Descendants(Ns.W + "t").TextOf();
 
