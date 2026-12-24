@@ -62,6 +62,21 @@ public sealed class PackageTests
         ServerFixture.AssertValid("xlsx", file.Package.Save());
     }
 
+    [Fact]
+    public void Previews_of_the_old_content_are_dropped()
+    {
+        var package = Package.Load(Changed("blank.pptx", package =>
+        {
+            package.Add("docProps/thumbnail.jpeg", [1], "image/jpeg");
+            package.RelateAs("", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail", "docProps/thumbnail.jpeg");
+            package.Add("docProps/app2.xml", Xml.Parse("<Properties xmlns=\"urn:x\"><TitlesOfParts>Geheime Folie</TitlesOfParts><Company>Firma</Company></Properties>"), "application/xml");
+            package.RelateAs("", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties", "docProps/app2.xml");
+        }));
+        package.UpdateProperties(null, isNew: false);
+        Assert.DoesNotContain("docProps/thumbnail.jpeg", package.Names);
+        Assert.Equal("Firma", package.Tree("docProps/app2.xml").Value);
+    }
+
     [Theory]
     [InlineData("Angebot", "Angebot.xlsx")]
     [InlineData("a/b\\c:d.docx", "a b c d.xlsx")]

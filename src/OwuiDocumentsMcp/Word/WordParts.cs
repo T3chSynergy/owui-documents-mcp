@@ -29,6 +29,7 @@ internal sealed class WordParts
     public WordStyles Styles { get; }
 
     private int? _marks;
+    private XElement? _numbering;
 
     /// <summary>Eine freie Nummer für Markierungen im Text wie Einfügungen und Löschungen.</summary>
     public int NextMarkId()
@@ -81,7 +82,49 @@ internal sealed class WordParts
         [.. paragraph.Descendants(Ns.W + "t")
             .Where(node => node.Ancestors().TakeWhile(outer => outer != paragraph).All(outer => outer.Name != Ns.W + "p" && outer.Name != Ns.W + "moveFrom"))];
 
+    /// <summary>Ebene (ab 0) und Art der Liste, zu der ein Absatz gehört.</summary>
+    public (bool IsOrdered, int Level)? ListOf(XElement paragraph)
+    {
+        var properties = Styles.Chain(Styles.OfParagraph(paragraph)).Select(style => style.Node).Prepend(paragraph)
+            .Select(node => node.Element(Ns.W + "pPr")?.Element(Ns.W + "numPr")).FirstOrDefault(node => node is not null);
+        if (properties?.Element(Ns.W + "numId")?.Get(Ns.W + "val") is not { } number || number == "0")
+        {
+            return null;
+        }
+
+        var level = properties.Element(Ns.W + "ilvl").Int(Ns.W + "val");
+        var numbering = _numbering ??= Part("numbering");
+        var list = numbering?.Elements(Ns.W + "num").FirstOrDefault(node => node.Get(Ns.W + "numId") == number)?.Element(Ns.W + "abstractNumId")?.Get(Ns.W + "val");
+        var format = numbering?.Elements(Ns.W + "abstractNum").FirstOrDefault(node => node.Get(Ns.W + "abstractNumId") == list)
+            ?.Elements(Ns.W + "lvl").FirstOrDefault(node => node.Int(Ns.W + "ilvl") == level)?.Element(Ns.W + "numFmt")?.Get(Ns.W + "val");
+        return (format != "bullet", level);
+    }
+
     public static string PlainText(XElement paragraph) => paragraph.Descendants(Ns.W + "t").TextOf();
+
+    /// <summary>Die Teile der Diagramme in einem Block, in ihrer Reihenfolge im Text.</summary>
+    public static IEnumerable<string> Charts(Package package, string part, XElement block) =>
+        block.Descendants(Ns.C + "chart").Select(node => package.Relation(part, node.Get(Ns.R + "id"))?.Target)
+            .OfType<string>().Where(package.Contains).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Zeilen oder Zellen, auch wenn sie in Steuerelementen oder Änderungen stecken.</summary>
+    public static IEnumerable<XElement> Unwrapped(XElement parent, string name)
+    {
+        foreach (var child in parent.Elements())
+        {
+            if (child.Name == Ns.W + name)
+            {
+                yield return child;
+            }
+            else if (child.Name == Ns.W + "sdt" || child.Name == Ns.W + "sdtContent" || child.Name == Ns.W + "customXml" || child.Name == Ns.W + "ins")
+            {
+                foreach (var inner in Unwrapped(child, name))
+                {
+                    yield return inner;
+                }
+            }
+        }
+    }
 
     /// <summary>Kennung oder Titel, unter dem ein Inhaltssteuerelement gefüllt werden kann.</summary>
     public static string? ControlName(XElement control)

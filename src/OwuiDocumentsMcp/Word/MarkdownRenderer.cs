@@ -21,8 +21,13 @@ internal sealed partial class MarkdownRenderer(
 {
     private static readonly XNamespace W = Ns.W;
 
-    private static readonly string[] RunOrder =
-        ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "strike", "color", "sz", "szCs", "u", "shd", "lang"];
+    /// <summary>Reihenfolge der Kinder von w:rPr laut Schema.</summary>
+    public static readonly string[] RunOrder =
+    [
+        "rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof",
+        "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd",
+        "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath", "rPrChange",
+    ];
 
     private readonly List<(int Level, string Text)> _headings = [];
     private readonly Stack<(bool IsOrdered, int Number)> _lists = new();
@@ -32,7 +37,14 @@ internal sealed partial class MarkdownRenderer(
     private int _quotes;
 
     /// <summary>Zeichenformat eines Textabschnitts.</summary>
-    private readonly record struct Look(bool Bold = false, bool Italic = false, bool Strike = false, string? Link = null);
+    private readonly record struct Look(bool Bold = false, bool Italic = false, bool Strike = false, string? Link = null, string? Own = null);
+
+    /// <summary>Merkmal an fetter oder kursiver Schrift, die nicht im Markdown steht, sondern eine fehlende Formatvorlage ersetzt.</summary>
+    private sealed class OwnChoice;
+
+    /// <summary>Nimmt Schrift zurück, die nur eine fehlende Formatvorlage ersetzen sollte.</summary>
+    public static void DropOwnChoices(XElement block) =>
+        block.Descendants().Where(node => node.Annotation<OwnChoice>() is not null).ToList().ForEach(node => node.Remove());
 
     public void Render(string markdown, bool wholeDocument)
     {
@@ -59,6 +71,23 @@ internal sealed partial class MarkdownRenderer(
                 Block(block);
             }
         }
+    }
+
+    /// <summary>Ein einzelner Absatz, in dem nur Auszeichnungen wie **fett** gelten, etwa für eine Tabellenzelle.</summary>
+    public XElement Line(string text)
+    {
+        var paragraph = new XElement(W + "p");
+        foreach (var (index, line) in LineBreaks().Split(text).Index())
+        {
+            if (index > 0)
+            {
+                paragraph.Add(new XElement(W + "r", new XElement(W + "br")));
+            }
+
+            Inline(paragraph, MarkdownText.ParseLine(line), default);
+        }
+
+        return paragraph;
     }
 
     private void Blocks(ContainerBlock container)
@@ -166,7 +195,7 @@ internal sealed partial class MarkdownRenderer(
             Property(paragraph, new XElement(W + "keepNext"));
         }
 
-        Inline(paragraph, heading.Inline, new Look(Bold: style is null));
+        Inline(paragraph, heading.Inline, new Look(Bold: style is null, Own: "b"));
     }
 
     private void Text(ParagraphBlock block)
@@ -193,7 +222,7 @@ internal sealed partial class MarkdownRenderer(
                 Indent(paragraph, 10);
             }
 
-            Inline(paragraph, block.Inline, new Look(Italic: style is null));
+            Inline(paragraph, block.Inline, new Look(Italic: style is null, Own: "i"));
         }
         else
         {
@@ -273,6 +302,10 @@ internal sealed partial class MarkdownRenderer(
         {
             Picture(Paragraph(), Diagram.Draw(html, editor.Language), "Diagramm");
         }
+        else if (LineBreakTag().IsMatch(html))
+        {
+            Paragraph().Add(new XElement(W + "r", new XElement(W + "br")));
+        }
         else if (!html.StartsWith("<!--", StringComparison.Ordinal))
         {
             Paragraph().Add(Run(html, default));
@@ -325,7 +358,7 @@ internal sealed partial class MarkdownRenderer(
             return;
         }
 
-        var columns = rows[0].Count;
+        var columns = rows.Max(row => row.Count);
         var lengths = Enumerable.Range(0, columns)
             .Select(column => rows.Where(row => column < row.Count).Max(row => Math.Min(CellInline(row[column]).Sum(inline => MarkdownText.Plain(inline).Length), 60)) + 4).ToList();
         var width = editor.TextWidth(anchor) / 635;
@@ -348,7 +381,7 @@ internal sealed partial class MarkdownRenderer(
                     W + "tblLook", Attribute("val", "04A0"), Attribute("firstRow", 1), Attribute("lastRow", 0), Attribute("firstColumn", 0),
                     Attribute("lastColumn", 0), Attribute("noHBand", 0), Attribute("noVBand", 1))),
             new XElement(W + "tblGrid", widths.Select(size => new XElement(W + "gridCol", Attribute("w", size)))));
-        if ((anchor.PreviousNode as XElement)?.Name == W + "tbl")
+        if (anchor.ElementsBeforeSelf().LastOrDefault()?.Name == W + "tbl")
         {
             // Zwei Tabellen ohne Absatz dazwischen würden in Word zu einer.
             SpaceAfter(Paragraph(), 4);
@@ -381,7 +414,7 @@ internal sealed partial class MarkdownRenderer(
 
                 foreach (var inline in column < rows[index].Count ? CellInline(rows[index][column]) : [])
                 {
-                    Inline(paragraph, inline, new Look(Bold: index == 0 && style is null));
+                    Inline(paragraph, inline, new Look(Bold: index == 0 && style is null, Own: "b"));
                 }
             }
         }
@@ -437,7 +470,9 @@ internal sealed partial class MarkdownRenderer(
                     Inline(paragraph, strike, look with { Strike = true });
                     break;
                 case EmphasisInline emphasis:
-                    Inline(paragraph, emphasis, emphasis.DelimiterCount == 2 ? look with { Bold = true } : look with { Italic = true });
+                    Inline(paragraph, emphasis, emphasis.DelimiterCount == 2
+                        ? look with { Bold = true, Own = look.Own == "b" ? null : look.Own }
+                        : look with { Italic = true, Own = look.Own == "i" ? null : look.Own });
                     break;
                 case LinkInline { IsImage: true } image:
                     Picture(paragraph, editor.Images[image.Url ?? ""], MarkdownText.Plain(image));
@@ -474,7 +509,7 @@ internal sealed partial class MarkdownRenderer(
             return;
         }
 
-        if (!MarkdownText.IsLinkTarget(look.Link))
+        if (!MarkdownText.IsLinkTarget(look.Link) && !editor.LinkTargets.Contains(look.Link ?? ""))
         {
             paragraph.Add(Run(text, look, isCode));
             return;
@@ -491,8 +526,14 @@ internal sealed partial class MarkdownRenderer(
             RunProperty(run, Element("u", "single"));
         }
 
+        if (look.Link!.StartsWith('#'))
+        {
+            paragraph.Add(new XElement(W + "hyperlink", Attribute("anchor", look.Link[1..]), run));
+            return;
+        }
+
         Root(paragraph).Declare("r", Ns.R);
-        paragraph.Add(new XElement(W + "hyperlink", new XAttribute(Ns.R + "id", editor.Parts.Package.RelateExternal(part, "hyperlink", look.Link!)), run));
+        paragraph.Add(new XElement(W + "hyperlink", new XAttribute(Ns.R + "id", editor.Parts.Package.RelateExternal(part, "hyperlink", look.Link)), run));
     }
 
     private static XElement Root(XElement node) => node.AncestorsAndSelf().Last();
@@ -510,7 +551,7 @@ internal sealed partial class MarkdownRenderer(
 
     private static XElement Run(string text, Look look, bool isCode = false)
     {
-        var run = new XElement(W + "r", WordEditor.TextElements(Xml.Clean(text)));
+        var run = new XElement(W + "r", WordEditor.TextElements(Xml.Clean(ParagraphText.Bare(text))));
         if (isCode)
         {
             RunProperty(run, MonospaceFont());
@@ -520,7 +561,13 @@ internal sealed partial class MarkdownRenderer(
         {
             if (isOn)
             {
-                RunProperty(run, new XElement(W + name));
+                var property = new XElement(W + name);
+                if (look.Own == name)
+                {
+                    property.AddAnnotation(new OwnChoice());
+                }
+
+                RunProperty(run, property);
             }
         }
 
@@ -568,6 +615,9 @@ internal sealed partial class MarkdownRenderer(
 
     [GeneratedRegex(@"^<br\s*/?>$", RegexOptions.IgnoreCase)]
     private static partial Regex LineBreakTag();
+
+    [GeneratedRegex(@"\n|<br\s*/?>", RegexOptions.IgnoreCase)]
+    private static partial Regex LineBreaks();
 
     [GeneratedRegex(@"^</?(u|b|i|em|strong|span|sub|sup|p|div)\b[^>]*>$", RegexOptions.IgnoreCase)]
     private static partial Regex FormattingTag();

@@ -17,6 +17,9 @@ internal sealed class Revisions(WordParts parts, string author)
     /// <summary>Eigene Einfügungen. Was darin wieder wegfällt, braucht keine Markierung.</summary>
     private readonly HashSet<XElement> _own = [];
 
+    /// <summary>Absätze, deren Absatzmarke hier als gelöscht markiert ist.</summary>
+    private readonly HashSet<XElement> _ends = [];
+
     /// <summary>Word schreibt hier die Ortszeit, trotz des Z am Ende.</summary>
     public static string Now() => DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
@@ -39,15 +42,15 @@ internal sealed class Revisions(WordParts parts, string author)
     /// <param name="before">Der Absatz davor, falls der Text ihn fortsetzt (siehe unten).</param>
     public void MarkAsNew(IReadOnlyList<XElement> added, XElement? before)
     {
-        foreach (var row in added.SelectMany(node => node.DescendantsAndSelf(W + "tr")))
+        foreach (var row in added.SelectMany(node => Own(node, "tr")))
         {
-            var properties = row.Element(W + "trPr");
-            if (properties is null)
-            {
-                row.AddFirst(properties = new XElement(W + "trPr"));
-            }
+            MarkRow(row, "ins");
+        }
 
-            properties.Add(Mark("ins"));
+        if (before is not null && Vanishes(before) && added is [{ } first, ..] && first.Name == W + "p" && added[^1].Name == W + "p")
+        {
+            Succeed(before, added);
+            return;
         }
 
         // Am Ende des Dokuments oder Abschnitts ist es wie beim Tippen: Neu ist die Absatzmarke davor, die letzte ist
@@ -59,27 +62,259 @@ internal sealed class Revisions(WordParts parts, string author)
             KeepOldLayout(last!, before!);
         }
 
-        foreach (var paragraph in added.SelectMany(node => node.DescendantsAndSelf(W + "p")))
+        MarkContent(added, continues ? last : null);
+    }
+
+    /// <summary>
+    /// Neuer Text am Ende des Dokuments folgt auf einen gelöschten Absatz. Beide teilen sich dessen Absatzmarke, denn die
+    /// letzte lässt sich nicht löschen und bliebe sonst als leerer Absatz stehen.
+    /// </summary>
+    /// <summary>
+    /// Kommt eine Tabelle ans Ende des Dokuments, folgt auf sie ein neuer letzter Absatz. Beim Ablehnen verschmilzt der alte
+    /// letzte Absatz mit ihm, also gilt dessen Absatzmarke als neu.
+    /// </summary>
+    public void TakeOver(XElement end, IReadOnlyList<XElement> blocks)
+    {
+        var before = blocks.Reverse().SkipWhile(IsNew).FirstOrDefault();
+        if (before?.Name != W + "p" || before == blocks[^1])
         {
-            if (!continues || paragraph != last)
+            return;
+        }
+
+        if (Vanishes(before))
+        {
+            // Er ist gelöscht, also kann er selbst der letzte Absatz bleiben, nur ohne Text.
+            before.Remove();
+            end.ReplaceWith(before);
+            KeepEnd(before);
+        }
+        else if (CanContinue(before, end) && MarkEnd(before))
+        {
+            KeepOldLayout(end, before);
+        }
+    }
+
+    private bool IsNew(XElement block) =>
+        block.Name == W + "tbl" ? block.Elements(W + "tr").Any() && block.Elements(W + "tr").All(row => IsMarked(row, "ins"))
+            : block.Element(W + "pPr")?.Element(W + "rPr")?.Element(W + "ins")?.Get(W + "author") == author;
+
+    private void Succeed(XElement before, IReadOnlyList<XElement> added)
+    {
+        MarkContent(added, added[^1]);
+        KeepOldLayout(added[^1], before);
+        var old = before.Elements().Where(node => node.Name != W + "pPr").ToList();
+        old.ForEach(node => node.Remove());
+        if (added[0].Element(W + "pPr") is { } properties)
+        {
+            properties.AddAfterSelf(old);
+        }
+        else
+        {
+            added[0].AddFirst(old);
+        }
+
+        _ends.Remove(before);
+        before.Remove();
+    }
+
+    private void MarkContent(IReadOnlyList<XElement> added, XElement? open)
+    {
+        foreach (var paragraph in added.SelectMany(node => Own(node, "p")).ToList())
+        {
+            if (paragraph != open)
             {
                 MarkEnd(paragraph);
             }
 
-            foreach (var run in paragraph.Descendants(W + "r").ToList())
+            foreach (var node in Inline(paragraph))
             {
-                if (run.Parent!.Name == W + "ins")
+                if (node.Parent!.Name == W + "ins")
                 {
                     continue; // Schon zusammen mit dem Abschnitt davor markiert.
                 }
 
-                var mark = Mark("ins");
-                run.AddBeforeSelf(mark);
-                var together = run.ElementsAfterSelf().TakeWhile(node => node.Name == W + "r").Prepend(run).ToList();
-                together.ForEach(node => node.Remove());
-                mark.Add(together);
+                MarkInserted([.. node.ElementsAfterSelf().TakeWhile(IsMarkable).Prepend(node)]);
             }
         }
+
+        foreach (var control in added.SelectMany(node => Own(node, "sdt")).ToList())
+        {
+            MarkControl(control, "Ins");
+        }
+    }
+
+    /// <summary>Elemente mit diesem Namen, aber nicht die in Textfeldern. Die gehören zu einer Form und gelten mit ihr als neu oder gelöscht.</summary>
+    private static IEnumerable<XElement> Own(XElement node, string name) =>
+        node.DescendantsAndSelf(W + name).Where(found => found == node || !found.Ancestors().TakeWhile(outer => outer != node).Any(outer => outer.Name == W + "r"));
+
+    private static bool IsMarkable(XElement node) => node.Name == W + "r" || node.Name == Ns.M + "oMath" || node.Name == Ns.M + "oMathPara";
+
+    /// <summary>Was in einem Absatz als neu oder gelöscht gelten kann: Textabschnitte und Formeln.</summary>
+    private static List<XElement> Inline(XElement paragraph)
+    {
+        // Ein einfaches Feld lässt sich nicht markieren, ein ausgeschriebenes schon.
+        while (paragraph.Descendants(W + "fldSimple").LastOrDefault(field => !IsInside(field, paragraph, "r", "del", "moveFrom")) is { } field)
+        {
+            Runs.Expand(field);
+        }
+
+        return [.. paragraph.Descendants().Where(IsMarkable).Where(node => !IsInside(node, paragraph, "r", "del", "moveFrom", "oMath", "oMathPara"))];
+    }
+
+    private static bool IsInside(XElement node, XElement end, params string[] names) =>
+        node.Ancestors().TakeWhile(outer => outer != end).Any(outer => names.Contains(outer.Name.LocalName));
+
+    /// <summary>Markiert nebeneinander stehende neue Textabschnitte. Ergebnis ist das Element, auf das weiterer Text folgen kann.</summary>
+    public XElement MarkInserted(IReadOnlyList<XElement> nodes)
+    {
+        var mark = Mark("ins");
+        nodes[0].AddBeforeSelf(mark);
+        foreach (var node in nodes)
+        {
+            node.Remove();
+            mark.Add(node);
+        }
+
+        Settle(mark);
+        return mark.Parent is null ? nodes[^1] : mark;
+    }
+
+    private void MarkRow(XElement row, string name)
+    {
+        var properties = row.Element(W + "trPr");
+        if (properties is null)
+        {
+            properties = new XElement(W + "trPr");
+            if (row.Element(W + "tblPrEx") is { } exceptions)
+            {
+                exceptions.AddAfterSelf(properties);
+            }
+            else
+            {
+                row.AddFirst(properties);
+            }
+        }
+
+        if (properties.Element(W + name) is null)
+        {
+            properties.Place(Mark(name), ["ins", "del", "trPrChange"]);
+        }
+    }
+
+    /// <summary>
+    /// Markiert Anfang und Ende eines Steuerelements, denn es umgibt den Text nur. Ohne das bliebe es beim Annehmen oder
+    /// Ablehnen leer zurück.
+    /// </summary>
+    private void MarkControl(XElement control, string kind)
+    {
+        if (control.Element(W + "sdtContent") is not { } content)
+        {
+            return;
+        }
+
+        XElement Start() => new(Mark($"customXml{kind}RangeStart"));
+        static XElement End(XElement start, string kind) => new(W + $"customXml{kind}RangeEnd", start.Attribute(W + "id"));
+
+        var (first, second) = (Start(), Start());
+        control.AddBeforeSelf(first);
+        content.AddFirst(End(first, kind));
+        content.Add(second);
+        control.AddAfterSelf(End(second, kind));
+    }
+
+    // Gelöschte Absätze und Tabellen
+
+    /// <summary>Markiert einen Absatz oder eine Tabelle als gelöscht.</summary>
+    public void DeleteBlock(XElement block)
+    {
+        foreach (var row in Own(block, "tr"))
+        {
+            DeleteRow(row);
+        }
+
+        foreach (var paragraph in Own(block, "p").ToList())
+        {
+            DeleteContent(paragraph);
+            DeleteEnd(paragraph);
+        }
+
+        foreach (var control in Own(block, "sdt").ToList())
+        {
+            MarkControl(control, "Del");
+        }
+    }
+
+    public void DeleteRow(XElement row) => MarkRow(row, "del");
+
+    public void DeleteControl(XElement control) => MarkControl(control, "Del");
+
+    /// <summary>Markiert den ganzen Text eines Absatzes als gelöscht. Der Absatz selbst bleibt.</summary>
+    public void DeleteContent(XElement paragraph) => Inline(paragraph).ForEach(DeleteInline);
+
+    public void DeleteEnd(XElement paragraph)
+    {
+        if (paragraph.Element(W + "pPr") is not { } properties)
+        {
+            paragraph.AddFirst(properties = new XElement(W + "pPr"));
+        }
+
+        var mark = properties.Ensure(W + "rPr", WordEditor.ParagraphOrder);
+        if (mark.Element(W + "del") is not null)
+        {
+            return;
+        }
+
+        var deleted = Mark("del");
+        _ends.Add(paragraph);
+        if (mark.Element(W + "ins") is { } inserted)
+        {
+            inserted.AddAfterSelf(deleted);
+        }
+        else
+        {
+            mark.AddFirst(deleted);
+        }
+    }
+
+    /// <summary>Ob dieser Absatz nach dem Annehmen der eigenen Änderungen verschwindet.</summary>
+    public bool Vanishes(XElement paragraph) => _ends.Contains(paragraph);
+
+    /// <summary>Lässt einen gelöschten Absatz als leeren stehen, wo Word einen braucht.</summary>
+    public void KeepEnd(XElement paragraph)
+    {
+        if (_ends.Remove(paragraph) && paragraph.Element(W + "pPr") is { } properties && properties.Element(W + "rPr") is { } mark)
+        {
+            mark.Element(W + "del")?.Remove();
+            if (!mark.HasElements)
+            {
+                mark.Remove();
+            }
+
+            if (!properties.HasElements)
+            {
+                properties.Remove();
+            }
+        }
+    }
+
+    /// <summary>Ob diese Zeile gelöscht oder neu ist.</summary>
+    public static bool IsMarked(XElement row, string name) => row.Element(W + "trPr")?.Element(W + name) is not null;
+
+    // Geändertes Format
+
+    /// <summary>Merkt sich das bisherige Format eines Absatzes, Textabschnitts oder einer Tabelle, bevor es sich ändert.</summary>
+    public void KeepFormat(XElement properties)
+    {
+        var name = properties.Name.LocalName + "Change";
+        var isNew = properties.Parent is { } run && run.Name == W + "r" && run.Parent is { } outer && _own.Contains(outer);
+        if (isNew || properties.Element(W + name) is not null)
+        {
+            return;
+        }
+
+        var old = properties.Elements().Where(node => node.Name.LocalName is not ("ins" or "del" or "moveFrom" or "moveTo")
+            && (properties.Name != W + "pPr" || node.Name.LocalName is not ("rPr" or "sectPr")));
+        properties.Add(Mark(name, new XElement(properties.Name, old)));
     }
 
     /// <summary>
@@ -122,7 +357,7 @@ internal sealed class Revisions(WordParts parts, string author)
             MarkdownRenderer.Property(paragraph, Mark("pPrChange", new XElement(W + "pPr", old)));
         }
 
-        var font = before.Element(W + "pPr")?.Element(W + "rPr")?.Elements().Where(node => node.Name != W + "ins" && node.Name != W + "rPrChange").ToList() ?? [];
+        var font = before.Element(W + "pPr")?.Element(W + "rPr")?.Elements().Where(node => node.Name.LocalName is not ("ins" or "del" or "rPrChange")).ToList() ?? [];
         if (font.Count > 0)
         {
             MarkdownRenderer.Property(paragraph, new XElement(W + "rPr", font));
@@ -190,7 +425,7 @@ internal sealed class Revisions(WordParts parts, string author)
             // Der neue Text folgt auf das erste gelöschte Stück, wie in Word.
             var first = runs.TakeWhile((run, index) => index == 0 || run.PreviousNode == runs[index - 1]).Last();
             first.AddAfterSelf(insertion);
-            runs.ForEach(Delete);
+            runs.ForEach(DeleteInline);
         }
 
         if (insertion is not null)
@@ -199,7 +434,8 @@ internal sealed class Revisions(WordParts parts, string author)
         }
     }
 
-    private void Delete(XElement run)
+    /// <summary>Markiert einen Textabschnitt oder eine Formel als gelöscht.</summary>
+    public void DeleteInline(XElement run)
     {
         if (run.Parent is { } own && _own.Contains(own))
         {
@@ -212,9 +448,9 @@ internal sealed class Revisions(WordParts parts, string author)
             return;
         }
 
-        foreach (var node in run.Elements(W + "t"))
+        foreach (var node in run.Elements().Where(node => run.Name == W + "r" && (node.Name == W + "t" || node.Name == W + "instrText")))
         {
-            node.Name = W + "delText";
+            node.Name = W + (node.Name == W + "t" ? "delText" : "delInstrText");
         }
 
         var mark = (run.PreviousNode as XElement) is { } previous && previous.Name == W + "del" && _own.Contains(previous) ? previous : null;
@@ -248,21 +484,6 @@ internal sealed class Revisions(WordParts parts, string author)
             return;
         }
 
-        var rest = new XElement(outer.Name, outer.Attributes());
-        rest.Set(W + "id", parts.NextMarkId());
-        var following = insertion.NodesAfterSelf().ToList();
-        following.ForEach(node => node.Remove());
-        rest.Add(following);
-        insertion.Remove();
-        if (rest.HasElements)
-        {
-            outer.AddAfterSelf(rest);
-        }
-
-        outer.AddAfterSelf(insertion);
-        if (!outer.HasElements)
-        {
-            outer.Remove();
-        }
+        Runs.Lift(parts, insertion);
     }
 }

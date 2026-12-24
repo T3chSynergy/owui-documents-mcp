@@ -2,7 +2,7 @@ using System.ComponentModel;
 
 namespace OwuiDocumentsMcp.Tools;
 
-// Die Argumente der neun Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
+// Die Argumente der zehn Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
 
 internal sealed class ListTemplatesInput;
 
@@ -88,8 +88,32 @@ internal sealed class CreateDocxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
-    [Description("true marks the text from `insert`, `replace` and `content` as tracked changes, which the user accepts or rejects in Word. "
-        + "false writes it directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
+    [Description("New version of existing paragraphs or tables. Formatting, comments and unchanged words stay")]
+    public List<ReplaceBlocksInput>? ReplaceBlocks { get; init; }
+
+    [Description("Blocks to delete, such as '4' or '7-9,12', as shown by read_docx for the template file")]
+    public string? DeleteBlocks { get; init; }
+
+    [Description("Existing blocks to move to another place")]
+    public List<MoveBlocksInput>? MoveBlocks { get; init; }
+
+    [Description("Change cells, add or delete rows of existing tables")]
+    public List<TableChangeInput>? ChangeTables { get; init; }
+
+    [Description("Change the look of existing text")]
+    public List<FormatInput>? Format { get; init; }
+
+    [Description(Describe.ReplaceImages)]
+    public Dictionary<string, string>? ReplaceImages { get; init; }
+
+    [Description("Change the numbers, categories, series or title of existing charts")]
+    public List<ChartChangeInput>? ChangeCharts { get; init; }
+
+    [Description("Change the text of existing SmartArt graphics, or add and remove boxes")]
+    public List<SmartArtChangeInput>? ChangeSmartart { get; init; }
+
+    [Description("true marks all changes to the existing text as tracked changes, which the user accepts or rejects in Word. "
+        + "false writes them directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
     public bool? TrackChanges { get; init; }
 
     [Description("Comments in the margin of the document, for remarks, questions and reasons")]
@@ -109,6 +133,24 @@ internal sealed class InsertInput
 
     [Description("Markdown like `content`. Heading levels as in the document, e.g. '## ' for Heading 2")]
     public required string Content { get; init; }
+}
+
+internal sealed class ReplaceBlocksInput
+{
+    [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    public required string Blocks { get; init; }
+
+    [Description("The complete new version as Markdown like `content`. Keep [image: …], [^1] and {REF …} from read_docx to keep these images, notes and fields")]
+    public required string Content { get; init; }
+}
+
+internal sealed class MoveBlocksInput
+{
+    [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    public required string Blocks { get; init; }
+
+    [Description("Number of the block they follow then. 0 for the very beginning")]
+    public required int AfterBlock { get; init; }
 }
 
 internal sealed class CommentInput
@@ -131,8 +173,15 @@ internal sealed class CreateXlsxInput
     [Description(Describe.FileName)]
     public required string Filename { get; init; }
 
-    [Description("Sheets to add, or cells to change in sheets of the template")]
+    [Description("Sheets to add, or existing sheets of the template to change. All addresses mean the template file as you read it, also when "
+        + "rows or columns are inserted or deleted in the same call")]
     public List<SheetInput>? Sheets { get; init; }
+
+    [Description("Names of sheets of the template to delete")]
+    public List<string>? DeleteSheets { get; init; }
+
+    [Description("Sheet names in their new order")]
+    public List<string>? SheetOrder { get; init; }
 
     [Description(Describe.Template)]
     public string? Template { get; init; }
@@ -160,6 +209,21 @@ internal sealed class CreatePptxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
+    [Description("Change the position, size, text, font size, chart data or table cells of existing shapes, or delete them")]
+    public List<ShapeChangeInput>? ChangeShapes { get; init; }
+
+    [Description("Duplicate existing slides with everything on them")]
+    public List<SlideCopyInput>? CopySlides { get; init; }
+
+    [Description(Describe.ReplaceImages)]
+    public Dictionary<string, string>? ReplaceImages { get; init; }
+
+    [Description("Existing slides to delete, such as '4' or '2,5-7'. All slide numbers mean the template file as it is now")]
+    public string? DeleteSlides { get; init; }
+
+    [Description("New order of the existing slides, e.g. '1,3,2,4-9'. Names every slide that stays")]
+    public string? SlideOrder { get; init; }
+
     [Description("Keep the existing slides of the template. Decided automatically if left out")]
     public bool? KeepTemplateSlides { get; init; }
 
@@ -178,6 +242,9 @@ internal static class Describe
 
     public const string Values = "Values for the {{placeholders}} and content controls of the template, e.g. {'customer': {'name': 'ACME'}, "
         + "'items': [{'name': 'A', 'price': 10}]}. A list of objects repeats the table row that holds {{items.name}}";
+
+    public const string ReplaceImages = "Other pictures in place of existing ones, e.g. {'image3.png': 'file id'}. Names as shown by the read tools. "
+        + "Instead of a file id also Mermaid or SVG code. An empty text deletes the picture";
 
     public const string Replace = "Exact text to replace in the template file, e.g. {'old wording': 'new wording'}";
 }

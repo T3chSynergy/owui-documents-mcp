@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using OwuiDocumentsMcp.Excel;
 using OwuiDocumentsMcp.Office;
@@ -12,6 +13,7 @@ namespace OwuiDocumentsMcp.PowerPoint;
 internal sealed class PresentationView(OfficeFile file)
 {
     private readonly Presentation _deck = new(file.Package);
+    private HashSet<string> _twice = []; // Namen, die auf der gezeigten Folie mehrfach vorkommen.
 
     private Package Package => file.Package;
 
@@ -87,6 +89,7 @@ internal sealed class PresentationView(OfficeFile file)
             var slide = slides[number - 1];
             var layout = _deck.LayoutOf(slide);
             var lines = new List<string> { $"## Slide {number} of {slides.Count} (layout \"{layout?.Name}\"{(IsHidden(slide) ? ", hidden" : "")})" };
+            _twice = Package.Tree(slide).Descendants(Ns.P + "cNvPr").GroupBy(node => node.Get("name")?.Trim() ?? "", StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             lines.AddRange(_deck.Shapes(slide).SelectMany(shape => ShapeLines(shape, slide, layout, "  ")));
             if (Notes(slide) is { Length: > 0 } notes)
             {
@@ -126,7 +129,7 @@ internal sealed class PresentationView(OfficeFile file)
     private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Art einer Form in Worten.</summary>
-    private static string Kind(Shape shape)
+    internal static string Kind(Shape shape)
     {
         var data = shape.Node.Element(Ns.A + "graphic")?.Element(Ns.A + "graphicData");
         return shape.Node.Name.LocalName switch
@@ -151,7 +154,8 @@ internal sealed class PresentationView(OfficeFile file)
         var role = shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : kind;
         role += kind == "group" ? "" : string.Concat(Media.NamesIn(Package, slide, shape.Node).Select(image => " " + image));
         var box = _deck.Position(shape, layout);
-        var head = $"{indent}- \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
+        var id = _twice.Contains(shape.Name.Trim()) || shape.Name.Length == 0 ? $"id {shape.Id}, " : ""; // Damit create_pptx die richtige Form ändert.
+        var head = $"{indent}- \"{shape.Name}\" ({id}{role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
         if (kind == "group")
         {
             return Shape.In(shape.Node).SelectMany(child => ShapeLines(child, slide, layout, indent + "  ")).Prepend(head + ":");
@@ -178,13 +182,7 @@ internal sealed class PresentationView(OfficeFile file)
         var lines = new List<string>();
         foreach (var paragraph in body?.Elements(Ns.A + "p") ?? [])
         {
-            var text = string.Concat(paragraph.Elements().Select(child => child.Name.LocalName switch
-            {
-                "r" => Run(child, part),
-                "br" => " / ",
-                "fld" => $"{{{child.Get("type") ?? "field"}: {child.Element(Ns.A + "t")?.Value}}}",
-                _ => "",
-            })).Replace("****", "", StringComparison.Ordinal);
+            var text = DrawingText.Read(Package, part, paragraph);
             if (!string.IsNullOrWhiteSpace(text))
             {
                 lines.Add(new string(' ', 2 * Math.Clamp(paragraph.Element(Ns.A + "pPr").Int("lvl"), 0, 8)) + text);
@@ -192,25 +190,6 @@ internal sealed class PresentationView(OfficeFile file)
         }
 
         return lines;
-    }
-
-    private string Run(XElement run, string part)
-    {
-        var text = run.Element(Ns.A + "t")?.Value ?? "";
-        var properties = run.Element(Ns.A + "rPr");
-        if (properties is null || string.IsNullOrWhiteSpace(text))
-        {
-            return text;
-        }
-
-        var core = text.Trim();
-        var start = text.IndexOf(core, StringComparison.Ordinal);
-        var marked = properties.Flag("i") ? $"*{core}*" : core;
-        marked = properties.Flag("b") ? $"**{marked}**" : marked;
-        marked = text[..start] + marked + text[(start + core.Length)..];
-        return Package.Relation(part, properties.Element(Ns.A + "hlinkClick")?.Get(Ns.R + "id")) is { IsExternal: true } link
-            ? $"[{marked}]({link.Target})"
-            : marked;
     }
 
     private List<string> Table(XElement table, string part) =>
@@ -221,52 +200,11 @@ internal sealed class PresentationView(OfficeFile file)
                 : string.Join(" / ", Paragraphs(cell.Element(Ns.A + "txBody"), part)).Replace("|", "\\|", StringComparison.Ordinal))) + " |"),
     ];
 
-    private List<string> Chart(string slide, XElement data)
-    {
-        if (Package.Relation(slide, data.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is not { } relation || !Package.Contains(relation.Target))
-        {
-            return [];
-        }
-
-        static IEnumerable<string> Points(XElement? source)
-        {
-            var points = source?.Descendants(Ns.C + "pt").DistinctBy(point => point.Int("idx")).ToDictionary(point => point.Int("idx"), point => point.Element(Ns.C + "v")?.Value ?? "") ?? [];
-            var count = Math.Max(source?.Descendants(Ns.C + "ptCount").FirstOrDefault().Int("val") ?? 0, points.Keys.DefaultIfEmpty(-1).Max() + 1);
-            return Enumerable.Range(0, Math.Min(count, 2000)).Select(index => points.GetValueOrDefault(index, "-"));
-        }
-
-        static string Number(string text) =>
-            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? WorkbookView.ShowNumber(number) : text;
-
-        var chart = Package.Tree(relation.Target);
-        var title = ChartReader.Title(chart);
-        var lines = new List<string> { $"{ChartReader.Kind(chart)} chart{(title.Length > 0 ? $" '{title}'" : "")}" };
-        foreach (var (_, plot) in ChartReader.Plots(chart))
-        {
-            var series = plot.Elements(Ns.C + "ser").ToList();
-            var categories = string.Join(", ", Points(series.FirstOrDefault()?.Element(Ns.C + "cat")));
-            if (categories.Length > 0)
-            {
-                lines.Add($"  categories: {categories}");
-            }
-
-            foreach (var node in series)
-            {
-                var name = node.Element(Ns.C + "tx")?.Descendants(Ns.C + "v").FirstOrDefault()?.Value ?? "series";
-                if (node.Element(Ns.C + "xVal") is { } x)
-                {
-                    lines.Add($"  {name} x: {string.Join(", ", Points(x).Select(Number))}");
-                }
-
-                lines.Add($"  {name}: {string.Join(", ", Points(node.Element(Ns.C + "val") ?? node.Element(Ns.C + "yVal")).Select(Number))}");
-            }
-        }
-
-        return lines;
-    }
+    private List<string> Chart(string slide, XElement data) =>
+        Package.Relation(slide, data.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is { } relation && Package.Contains(relation.Target)
+            ? ChartReader.Describe(Package.Tree(relation.Target))
+            : [];
 
     private List<string> SmartArt(string slide, XElement data) =>
-        Package.Relation(slide, data.Element(Ns.Dgm + "relIds")?.Get(Ns.R + "dm")) is { } relation && Package.Contains(relation.Target)
-            ? [.. Package.Tree(relation.Target).Descendants(Ns.A + "p").Select(p => p.Descendants(Ns.A + "t").TextOf()).Where(text => !string.IsNullOrWhiteSpace(text))]
-            : [];
+        Office.SmartArt.In(Package, slide, data)?.Describe() ?? [];
 }

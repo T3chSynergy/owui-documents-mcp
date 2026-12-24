@@ -35,8 +35,16 @@ Entscheidungen, die man dem Code nicht ansieht:
 - Dateien werden als Paket aus XML-Teilen bearbeitet. Was der Server nicht kennt, bleibt beim Bearbeiten unverändert.
   Eine Bibliothek, die das Dokument neu schreibt, würde Diagramme, Formen oder Makro-Verweise verlieren. ClosedXML dient
   nur zum Rechnen.
+- Ersetzt das Modell einen Absatz oder den Text einer Form, vergleicht der Server alt und neu Wort für Wort. Nur so
+  behalten unveränderte Wörter Format, Kommentare und Felder. Die Lesewerkzeuge zeigen deshalb alles so an, dass der
+  zurückgegebene Text nichts verändert.
 - Mermaid und SVG kommen als PNG ins Dokument. Office versteht vieles aus SVG nicht und braucht ohnehin ein PNG daneben.
   Das SVG gilt als nicht vertrauenswürdig: `SvgImage` entfernt alles, was etwas nachladen könnte.
+- Office legt SmartArt doppelt ab: als Daten und als fertige Zeichnung. Kommen Felder hinzu oder fallen weg, löscht der
+  Server die Zeichnung, und Office ordnet die Grafik beim Öffnen neu an. Die Anordnung selbst nachzurechnen wäre ein
+  eigenes Projekt.
+- Zahlen eines Diagramms stehen im Diagramm und in einer eingebetteten Arbeitsmappe. Der Server ändert immer beides.
+  Widersprechen sie sich, gilt, was das Diagramm zeigt.
 - Folien zeichnet der Server mit eigenem Code. LibreOffice müsste auf dem Server installiert sein, und die freie
   Bibliothek ShapeCrawler lässt Hintergründe aus Layout und Master weg. Kann der Code etwas nicht zeichnen, sagt er es dem
   Modell, statt es wegzulassen.

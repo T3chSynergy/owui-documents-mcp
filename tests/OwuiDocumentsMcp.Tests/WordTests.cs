@@ -127,7 +127,7 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         [
             "(content control Betreff)\n[1] (Normal) Angebot", "Hallo Müller, guten Tag.",
             "(Body Text) Erster Absatz", // Übernimmt die Formatvorlage des Absatzes mit {{content}}.
-            "(List Bullet, bullet level 1) Punkt", "| Pos | Name |\n| 1 | A |\n| 2 | B |", "Weg 1\nOrt Ende",
+            "(List Bullet, bullet level 1) Punkt", "| Pos | Name |\n| 1 | A |\n| 2 | B |", "Weg 1<br>Ort Ende",
         ];
         Assert.All(expected, part => Assert.Contains(part, text, StringComparison.Ordinal));
         Assert.Equal("Kopf 7", Package.Load(data).Tree("word/header1.xml").Value);
@@ -198,45 +198,6 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         Assert.Contains("update the fields", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
-    /// <summary>Lehnt alle eigenen Änderungen ab, wie es Word tut.</summary>
-    private static void Reject(XElement body, string author)
-    {
-        List<XElement> Own(params string[] names) => [.. body.Descendants().Where(node => names.Contains(node.Name.LocalName) && node.Get(W + "author") == author)];
-
-        Own("ins").Where(mark => mark.Parent!.Name == W + "trPr").ToList().ForEach(mark => mark.Parent!.Parent!.Remove());
-        body.Descendants(W + "tbl").Where(table => !table.Elements(W + "tr").Any()).ToList().ForEach(table => table.Remove());
-        foreach (var change in Own("pPrChange"))
-        {
-            var properties = change.Parent!;
-            var section = properties.Element(W + "sectPr");
-            properties.ReplaceNodes(change.Element(W + "pPr")!.Elements(), section);
-        }
-
-        Own("ins").Where(mark => mark.Parent!.Name != W + "rPr").ToList().ForEach(mark => mark.Remove());
-        foreach (var mark in Own("del"))
-        {
-            mark.Descendants(W + "delText").ToList().ForEach(node => node.Name = W + "t");
-            mark.ReplaceWith(mark.Elements());
-        }
-
-        // Fällt eine Absatzmarke weg, gehört der Text zum folgenden Absatz und übernimmt dessen Format.
-        foreach (var paragraph in Own("ins").Select(mark => mark.Ancestors(W + "p").First()).Reverse())
-        {
-            var next = paragraph.ElementsAfterSelf().FirstOrDefault(node => node.Name == W + "p");
-            var content = paragraph.Elements().Where(node => node.Name != W + "pPr").ToList();
-            if (content.Count > 0 && next!.Element(W + "pPr") is { } properties)
-            {
-                properties.AddAfterSelf(content);
-            }
-            else if (content.Count > 0)
-            {
-                next!.AddFirst(content);
-            }
-
-            paragraph.Remove();
-        }
-    }
-
     [Fact]
     public async Task Changes_can_be_tracked_and_rejected()
     {
@@ -283,10 +244,8 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         // Der Abschnittswechsel steht hinter dem neuen Text.
         Assert.Equal("Noch im Abschnitt", body.Descendants(W + "sectPr").First().Ancestors(W + "p").First().Value);
 
-        static IEnumerable<string> Shape(XElement body) => body.Elements().Select(node =>
-            $"{node.Name.LocalName} {node.Element(W + "pPr")?.Elements().Where(property => property.Name != W + "rPr").Aggregate("", (all, property) => all + property.ToString(SaveOptions.DisableFormatting))} {node.Value}");
-        Reject(body, "KI-Assistent");
-        Assert.Equal(Shape(Body(original)), Shape(body));
+        Review.Reject(body);
+        Assert.Equal(Review.Show(Body(original)), Review.Show(body));
     }
 
     [Fact]
@@ -414,7 +373,7 @@ public sealed class WordTests(ServerFixture server) : IClassFixture<ServerFixtur
         await server.RefuseAsync("create_docx", new { filename = "x", template = file, values = new { a = new { b = 1 } } }, "Address its fields");
         await server.RefuseAsync("read_xlsx", new { file }, "Use read_docx");
         var insert = new[] { new { after_block = 2, content = "x" } };
-        await server.RefuseAsync("create_docx", new { filename = "x", insert }, "`insert` needs a `template`");
+        await server.RefuseAsync("create_docx", new { filename = "x", insert }, "Changes to existing text need a `template`");
         await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file }, "between 0 and 1");
         await server.RefuseAsync("create_docx", new { filename = "x", insert, template = file, keep_template_content = false }, "build on the existing text");
         await server.RefuseAsync("create_pptx", new { filename = "x", template = file, values = new { a = 1 } }, "Use create_docx");

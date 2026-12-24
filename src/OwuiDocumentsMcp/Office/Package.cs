@@ -284,12 +284,23 @@ internal sealed class Package
         return known?.Id ?? AddRelation(part, $"{Ns.R}/{kind}", address, external: true);
     }
 
+    /// <summary>Übernimmt eine Beziehung von einem anderen Teil mit derselben Kennung.</summary>
+    public void Relate(string part, Relation relation)
+    {
+        var id = AddRelation(part, relation.Type, relation.IsExternal ? relation.Target : RelativePath(part, relation.Target), relation.IsExternal);
+        Tree(RelationsPart(part)).Elements().Last(node => node.Get("Id") == id).Set("Id", relation.Id);
+    }
+
     private string AddRelation(string part, string type, string target, bool external)
     {
         var name = RelationsPart(part);
         if (!Contains(name))
         {
             Write(name, Encoding.UTF8.GetBytes($"<Relationships xmlns=\"{Ns.PackageRelations}\"/>"));
+            if (ContentType(name) is null)
+            {
+                SetContentType(name, "application/vnd.openxmlformats-package.relationships+xml"); // Manche Programme führen jeden Teil einzeln auf.
+            }
         }
 
         var root = Tree(name);
@@ -316,6 +327,14 @@ internal sealed class Package
         {
             Tree(RelationsPart(part)).Elements().Where(node => ids.Contains(node.Get("Id") ?? "")).ToList()
                 .ForEach(node => node.Remove());
+        }
+    }
+
+    public void DropRelation(string part, string id)
+    {
+        if (Contains(RelationsPart(part)))
+        {
+            Tree(RelationsPart(part)).Elements().Where(node => node.Get("Id") == id).Remove();
         }
     }
 
@@ -385,6 +404,28 @@ internal sealed class Package
         }
 
         SetDate(root, "modified", now);
+        DropOutdated();
+    }
+
+    /// <summary>
+    /// Das Vorschaubild und die Liste der Überschriften zeigen den alten Inhalt, auch gelöschte Folien. Office legt beides
+    /// beim Speichern neu an.
+    /// </summary>
+    private void DropOutdated()
+    {
+        foreach (var relation in Relations("").Where(relation => relation is { IsExternal: false, Kind: "thumbnail" or "extended-properties" } && Contains(relation.Target)).ToList())
+        {
+            if (relation.Kind == "thumbnail")
+            {
+                DropRelation("", relation.Id);
+                Remove(relation.Target);
+            }
+            else
+            {
+                Tree(relation.Target).Elements().Where(node => node.Name.LocalName is "HeadingPairs" or "TitlesOfParts" or "Pages" or "Words" or "Characters"
+                    or "CharactersWithSpaces" or "Lines" or "Paragraphs" or "Slides" or "HiddenSlides" or "Notes" or "MMClips").Remove();
+            }
+        }
     }
 
     private static void SetDate(XElement root, string name, string value)
