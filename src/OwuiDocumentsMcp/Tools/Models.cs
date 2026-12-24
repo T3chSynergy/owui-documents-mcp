@@ -98,8 +98,11 @@ internal sealed class SlideInput
 
     public SlideChart? Chart { get; init; }
 
-    [Description("File id of an uploaded image")]
+    [Description("File id of an uploaded or generated image")]
     public string? Image { get; init; }
+
+    [Description("Mermaid or SVG code, drawn as a picture. Use chart for numbers")]
+    public string? Diagram { get; init; }
 
     [Description("Speaker notes")]
     public string? Notes { get; init; }

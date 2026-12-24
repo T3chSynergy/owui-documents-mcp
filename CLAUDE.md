@@ -25,6 +25,7 @@ Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](d
 | Einstieg, Einstellungen, Zustandsprüfung | `src/OwuiDocumentsMcp/Program.cs`, `DocumentsOptions.cs` |
 | Werkzeuge, wie das Modell sie sieht | `src/OwuiDocumentsMcp/Tools/` |
 | Lesen und Schreiben der Formate | `src/OwuiDocumentsMcp/Excel/`, `Word/`, `PowerPoint/`, gemeinsam: `Office/` |
+| Mermaid und SVG zeichnen, Bilder für das Modell umwandeln | `src/OwuiDocumentsMcp/Images/` |
 | Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
 | Installation | `deploy/windows/` (Windows PowerShell 5.1) |
 
@@ -33,6 +34,8 @@ Entscheidungen, die man dem Code nicht ansieht:
 - Dateien werden als Paket aus XML-Teilen bearbeitet. Was der Server nicht kennt, bleibt beim Bearbeiten unverändert.
   Eine Bibliothek, die das Dokument neu schreibt, würde Diagramme, Formen oder Makro-Verweise verlieren. ClosedXML dient
   nur zum Rechnen.
+- Mermaid und SVG kommen als PNG ins Dokument. Office versteht vieles aus SVG nicht und braucht ohnehin ein PNG daneben.
+  Das SVG gilt als nicht vertrauenswürdig: `SvgImage` entfernt alles, was etwas nachladen könnte.
 - Meldungen und Beschreibungen für das Modell sind **englisch** und sagen, wie der Aufruf richtig geht. Alles für
   Menschen (Doku, Protokoll, Skriptausgaben, Kommentare) ist **deutsch**.
 - Der Server hat keinen eigenen Zustand und keine eigenen Rechte. Jeder Aufruf trägt die Sitzung der Person.

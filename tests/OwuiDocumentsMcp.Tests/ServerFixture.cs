@@ -70,10 +70,15 @@ public sealed class ServerFixture : WebApplicationFactory<Program>
 
     internal async Task<(bool IsError, string Text)> CallAsync(string tool, object arguments, string? token = "token-a")
     {
+        var result = await InvokeAsync(tool, arguments, token);
+        return (result.IsError ?? false, Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+    }
+
+    internal async Task<CallToolResult> InvokeAsync(string tool, object arguments, string? token = "token-a")
+    {
         await using var client = await ConnectAsync(token);
         var given = JsonSerializer.SerializeToElement(arguments).EnumerateObject().ToDictionary(entry => entry.Name, entry => (object?)entry.Value);
-        var result = await client.CallToolAsync(tool, given);
-        return (result.IsError ?? false, Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+        return await client.CallToolAsync(tool, given);
     }
 
     /// <summary>Ruft ein Werkzeug auf, das gelingen muss.</summary>

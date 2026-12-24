@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using OwuiDocumentsMcp.Excel;
+using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
 using OwuiDocumentsMcp.PowerPoint;
 using OwuiDocumentsMcp.Templates;
@@ -31,6 +32,9 @@ internal sealed class DocumentResult(byte[] data)
 /// <summary>Was die Werkzeuge mit dem Inhalt einer Datei tun. Kennt weder Netzwerk noch MCP.</summary>
 internal static class DocumentService
 {
+    /// <summary>So viele Bilder auf einmal. Jedes kostet das Modell Platz in seinem Kontext.</summary>
+    public const int MaxImages = 6;
+
     // Lesen
 
     public static string Inspect(Source source, int limit)
@@ -76,6 +80,50 @@ internal static class DocumentService
 
     public static string ReadPptx(OfficeFile file, ReadPptxInput input, int limit) =>
         new PresentationView(Expect(file, OfficeKind.Pptx, "read")).Read(input.Slides, limit);
+
+    /// <summary>Bilder aus einer Datei, damit das Modell sie selbst erkennt.</summary>
+    public static Reply ViewImages(OfficeFile file, ViewImagesInput input)
+    {
+        var all = Media.Parts(file.Package);
+        if (all.Count == 0)
+        {
+            throw new DocumentException($"{file.Name} contains no images.");
+        }
+
+        var wanted = input.Images is { Count: > 0 } names ? [.. names.Select(Find).Distinct()] : all;
+        var lines = new List<string>();
+        var pictures = new List<Picture>();
+        foreach (var part in wanted.Take(MaxImages))
+        {
+            var name = Path.GetFileName(part);
+            try
+            {
+                pictures.Add(PictureConverter.ForModel(name, file.Package.Read(part)));
+                lines.Add($"{pictures.Count}. {name}");
+            }
+            catch (DocumentException problem)
+            {
+                lines.Add($"- {name} cannot be shown: {problem.Message}");
+            }
+        }
+
+        if (pictures.Count > 0)
+        {
+            lines.Insert(0, $"{pictures.Count} of {all.Count} images in {file.Name} follow in this order. If you cannot see them, this model has no vision. Say so and do not guess.");
+        }
+
+        var rest = wanted.Skip(MaxImages).Select(Path.GetFileName).ToList();
+        if (rest.Count > 0)
+        {
+            lines.Add($"Not shown yet, pass the names in `images`: {string.Join(", ", rest.Take(50))}{(rest.Count > 50 ? $" and {rest.Count - 50} more" : "")}");
+        }
+
+        return new Reply(string.Join('\n', lines), pictures);
+
+        string Find(string name) =>
+            all.FirstOrDefault(part => Path.GetFileName(part).Equals(Path.GetFileName(name.Trim()), StringComparison.OrdinalIgnoreCase))
+            ?? throw new DocumentException($"{file.Name} has no image '{name}'. It has: {string.Join(", ", all.Take(50).Select(Path.GetFileName))}");
+    }
 
     private static OfficeFile Expect(OfficeFile file, OfficeKind kind, string verb) =>
         file.Kind == kind

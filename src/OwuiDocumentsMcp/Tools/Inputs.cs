@@ -2,7 +2,7 @@ using System.ComponentModel;
 
 namespace OwuiDocumentsMcp.Tools;
 
-// Die Argumente der acht Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
+// Die Argumente der neun Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
 
 internal sealed class ListTemplatesInput;
 
@@ -48,13 +48,22 @@ internal sealed class ReadPptxInput
     public string? Slides { get; init; }
 }
 
+internal sealed class ViewImagesInput
+{
+    [Description(Describe.File)]
+    public required string File { get; init; }
+
+    [Description("Names from the read tools, such as image3.png. The first ones if left out")]
+    public List<string>? Images { get; init; }
+}
+
 internal sealed class CreateDocxInput
 {
     [Description(Describe.FileName)]
     public required string Filename { get; init; }
 
     [Description("The text as Markdown: headings, lists, tables, **bold**, links, quotes, code, images as ![description](file id). "
-        + "[[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. One '# ' at the start is the document title")]
+        + "```mermaid and ```svg blocks become pictures. [[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. One '# ' at the start is the document title")]
     public string? Content { get; init; }
 
     [Description("New text in the middle of the template file. Everything else in it stays as it is")]

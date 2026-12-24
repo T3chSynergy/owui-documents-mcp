@@ -3,13 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Server;
+using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
 using OwuiDocumentsMcp.OpenWebUi;
 using OwuiDocumentsMcp.Templates;
 
 namespace OwuiDocumentsMcp.Tools;
 
-/// <summary>Die acht Werkzeuge: holen die Datei aus Open WebUI, lassen sie bearbeiten und legen das Ergebnis dort ab.</summary>
+/// <summary>Die neun Werkzeuge: holen die Datei aus Open WebUI, lassen sie bearbeiten und legen das Ergebnis dort ab.</summary>
 internal sealed class DocumentTools(
     OpenWebUiClient openWebUi, TemplateStore templates, IOptions<DocumentsOptions> options, IHttpContextAccessor http, ILogger<DocumentTools> log) : IDisposable
 {
@@ -23,6 +24,8 @@ internal sealed class DocumentTools(
         Creating: create_docx, create_xlsx and create_pptx store a new file and return its id. The original is never changed. To edit a file, pass its id as `template`.
 
         Changing a Word document of the user: with track_changes=true every change stays visible and can be accepted or rejected in Word. Follow what the user said. Use it when others review the document or changes are already tracked in it. If it is unclear what the user wants, ask before creating the file. Remarks, questions and reasons belong in `comments`, not in the text.
+
+        Pictures: read results show them as [image: name, size, image3.png]. If you have vision and the picture matters, look at it with view_images. Into Word and PowerPoint files go generated or uploaded images by their file id, and diagrams as Mermaid or SVG code. For a canvas or artifact pass its content as Mermaid or SVG, a screenshot of it has no file id.
 
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
@@ -74,6 +77,15 @@ internal sealed class DocumentTools(
             "Read PowerPoint file",
             "Read slides of a PowerPoint file: every shape with position and text, tables, chart data, notes and comments.",
             (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ReadPptx(file, input, _options.MaxOutputCharacters), cancel)),
+        Tool<ViewImagesInput>(
+            "view_images",
+            "View images",
+            $"""
+            Look at pictures inside a Word, Excel or PowerPoint file, such as screenshots, photos and diagrams. Needs a model with vision.
+
+            The read tools show the name of each image, such as image3.png. At most {DocumentService.MaxImages} per call.
+            """,
+            (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ViewImages(file, input), cancel)),
         Tool<CreateDocxInput>(
             "create_docx",
             "Create Word file",
@@ -112,9 +124,9 @@ internal sealed class DocumentTools(
             "create_pptx",
             "Create PowerPoint file",
             """
-            Create a PowerPoint file with text, tables, native charts and images, from a template, or as an edited copy.
+            Create a PowerPoint file with text, tables, native charts, images and diagrams, from a template, or as an edited copy.
 
-            The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart and image per slide, and about six short points of text.
+            The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
             """,
             async (input, token, cancel) =>
             {
@@ -126,7 +138,7 @@ internal sealed class DocumentTools(
     ];
 
     /// <summary>Jedes Werkzeug prüft zuerst die Anmeldung, auch wenn es nur Vorlagen auflistet.</summary>
-    private DocumentTool<TInput> Tool<TInput>(string name, string title, string description, Func<TInput, string, CancellationToken, Task<string>> run) =>
+    private DocumentTool<TInput> Tool<TInput>(string name, string title, string description, Func<TInput, string, CancellationToken, Task<Reply>> run) =>
         new(name, title, description, http, log, async (input, authorization, cancel) =>
             await run(input, await openWebUi.AuthenticateAsync(authorization, cancel), cancel));
 
@@ -144,15 +156,15 @@ internal sealed class DocumentTools(
         }
     }
 
-    private Task<string> ListTemplatesAsync(ListTemplatesInput input, string token, CancellationToken cancel)
+    private Task<Reply> ListTemplatesAsync(ListTemplatesInput input, string token, CancellationToken cancel)
     {
         var found = templates.All();
-        return Task.FromResult(found.Count == 0
+        return Task.FromResult<Reply>(found.Count == 0
             ? "No templates are prepared on the server. A file from the user can serve as template instead."
             : string.Join('\n', ["Pass the name as `template`. inspect_document shows the details of one.", "", .. found.SelectMany(DocumentService.Describe)]));
     }
 
-    private async Task<string> ReadAsync(string reference, string token, Func<OfficeFile, string> read, CancellationToken cancel)
+    private async Task<Reply> ReadAsync(string reference, string token, Func<OfficeFile, Reply> read, CancellationToken cancel)
     {
         var source = await OpenAsync(token, reference, isTemplate: false, cancel);
         return await RunAsync(() => read(source.File), cancel);
@@ -216,7 +228,8 @@ internal sealed class DocumentTools(
             var id = OpenWebUiClient.FileIdIn(reference) ?? throw new DocumentException(
                 $"'{reference}' is not the id of an uploaded image. Images from the web cannot be loaded. "
                 + "Use the id of an attached or generated image, or leave the image out.");
-            images[reference] = (await openWebUi.DownloadAsync(token, id, cancel)).Data;
+            var file = await openWebUi.DownloadAsync(token, id, cancel);
+            images[reference] = await RunAsync(() => PictureConverter.ForDocument(file.Data), cancel);
         }
 
         return images;

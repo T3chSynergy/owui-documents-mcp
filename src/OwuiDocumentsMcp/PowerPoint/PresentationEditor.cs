@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Markdig.Syntax.Inlines;
 using OwuiDocumentsMcp.Excel;
+using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
 using OwuiDocumentsMcp.Tools;
 
@@ -210,11 +211,17 @@ internal sealed partial class PresentationEditor
         Part(input.Table is { Count: > 0 }, "table");
         Part(input.Chart is not null, "chart");
         Part(!string.IsNullOrWhiteSpace(input.Image), "image");
+        Part(!string.IsNullOrWhiteSpace(input.Diagram), "diagram");
         if (parts.Count > 2)
         {
             throw new DocumentException(
-                $"Slide {number} has {string.Join(", ", parts)}. A slide takes at most two of content, content_right, table, chart and image. "
+                $"Slide {number} has {string.Join(", ", parts)}. A slide takes at most two of content, content_right, table, chart, image and diagram. "
                 + "Split it into several slides.");
+        }
+
+        if (DiagramBlock().IsMatch(input.Content + "\n" + input.ContentRight))
+        {
+            throw new DocumentException($"Slide {number}: pass the Mermaid or SVG code in `diagram`, not in content.");
         }
 
         var layout = ChooseLayout(input, parts.Count, number);
@@ -238,8 +245,12 @@ internal sealed partial class PresentationEditor
                 case "chart":
                     AddChart(slide, box, input.Chart!);
                     break;
+                case "diagram":
+                    // Ein kleines Diagramm soll nicht die ganze Folie füllen, seine Schrift wäre sonst riesig.
+                    AddImage(slide, box, Diagram.Draw(input.Diagram!), input.Title ?? "", input.Diagram!.TrimStart().StartsWith('<') ? double.MaxValue : 2);
+                    break;
                 default:
-                    AddImage(slide, box, input.Image!, input.Title ?? "");
+                    AddImage(slide, box, _images[input.Image!], input.Title ?? "");
                     break;
             }
         }
@@ -427,7 +438,7 @@ internal sealed partial class PresentationEditor
                 .. parts.Select(part =>
                 {
                     var isText = part is "content" or "content_right";
-                    var wanted = part switch { "table" => "tbl", "chart" => "chart", "image" => "pic", _ => "" };
+                    var wanted = part switch { "table" => "tbl", "chart" => "chart", "image" or "diagram" => "pic", _ => "" };
                     var shape = (isText ? free.Find(TakesText) : free.Find(slot => slot.Type == wanted) ?? free.Find(slot => slot.Type == "obj")) ?? free[0];
                     free.Remove(shape);
                     return (isText && TakesText(shape) ? shape : null, _deck.Position(shape, slide.Layout));
@@ -768,11 +779,10 @@ internal sealed partial class PresentationEditor
             Ns.C + "chart", new XAttribute(XNamespace.Xmlns + "c", Ns.C), new XAttribute(Ns.R + "id", Package.Relate(slide.Part, "chart", chartPart))));
     }
 
-    private void AddImage(NewSlideState slide, Box box, string key, string description)
+    private void AddImage(NewSlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
     {
-        var data = _images[key];
         var info = ImageInfo.Read(data);
-        var scale = Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu);
+        var scale = Math.Min(maxScale, Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu));
         var (width, height) = ((long)(info.WidthEmu * scale), (long)(info.HeightEmu * scale));
         var part = Package.FreeName($"ppt/media/image{{0}}.{info.Extension}");
         Package.Add(part, data, info.MimeType);
@@ -866,6 +876,9 @@ internal sealed partial class PresentationEditor
         Package.UpdateProperties(title, _isBlank);
         return Package.Save();
     }
+
+    [GeneratedRegex(@"^\s*```\s*(mermaid|svg)\b", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
+    private static partial Regex DiagramBlock();
 
     [GeneratedRegex(@"\*\*(.+?)\*\*")]
     private static partial Regex Bold();

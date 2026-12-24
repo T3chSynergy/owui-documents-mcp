@@ -501,8 +501,10 @@ internal sealed class WordView
             return text[..start] + marked + text[(start + core.Length)..];
         }
 
-        private static string Drawing(XElement node)
+        /// <summary>Beschreibt ein Bild, Diagramm oder Textfeld. Mit dem Dateinamen am Ende kann sich das Modell ein Bild ansehen.</summary>
+        private string Drawing(XElement node)
         {
+            var images = string.Concat(Media.NamesIn(package, part, node).Select(image => $", {image}"));
             // Formen in einer Zeichenfläche haben statt eines Textfelds eigenen Text wie in PowerPoint.
             var boxes = node.Descendants(W + "txbxContent")
                 .Select(box => string.Join(" / ", box.Descendants(W + "p").Select(WordParts.PlainText).Where(text => text.Length > 0)))
@@ -510,7 +512,7 @@ internal sealed class WordView
                 .Where(text => text.Length > 0).ToList();
             if (boxes.Count > 0)
             {
-                return $"[text box: {string.Join("; ", boxes)}]";
+                return $"[text box: {string.Join("; ", boxes)}{images}]";
             }
 
             var properties = node.Descendants(Ns.Wp + "docPr").FirstOrDefault();
@@ -519,7 +521,7 @@ internal sealed class WordView
                 ? string.Create(CultureInfo.InvariantCulture, $", {extent.Long("cx") / EmuPerCm:0.0} × {extent.Long("cy") / EmuPerCm:0.0} cm")
                 : "";
             var isChart = node.Descendants(Ns.A + "graphicData").Any(data => data.Get("uri")?.Contains("drawingml/2006/chart", StringComparison.Ordinal) == true);
-            return $"[{(isChart ? "chart" : "image")}: {name}{size}]";
+            return $"[{(isChart ? "chart" : "image")}: {name}{size}{images}]";
         }
     }
 }

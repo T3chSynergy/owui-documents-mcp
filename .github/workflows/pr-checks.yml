@@ -76,7 +76,7 @@ jobs:
       - name: Veröffentlichen
         run: |
           out="$RUNNER_TEMP/owui-documents-mcp"
-          dotnet publish src/OwuiDocumentsMcp -c Release -o "$out/app"
+          dotnet publish src/OwuiDocumentsMcp -c Release -r win-x64 -o "$out/app"
           cp deploy/windows/Install-OwuiDocumentsMcp.ps1 LICENSE THIRD-PARTY-NOTICES.md "$out/"
 
       - name: Artefakt "owui-documents-mcp" (Programm und Installationsskript)

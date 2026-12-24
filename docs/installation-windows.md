@@ -24,7 +24,7 @@ Programm.
 Oder selbst bauen, mit dem .NET SDK 10 im Repository:
 
 ```powershell
-dotnet publish src/OwuiDocumentsMcp -c Release -o C:\Install\owui-documents-mcp\app
+dotnet publish src/OwuiDocumentsMcp -c Release -r win-x64 -o C:\Install\owui-documents-mcp\app
 Copy-Item deploy\windows\Install-OwuiDocumentsMcp.ps1 C:\Install\owui-documents-mcp
 ```
 

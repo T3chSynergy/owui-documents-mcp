@@ -86,11 +86,17 @@ public sealed class OpenWebUiTests
             Assert.Contains("No file", text, StringComparison.Ordinal);
         }
 
-        (isError, text) = await CallAsync(admin, "create_docx", new { filename = "Brief", template = "Geschäftsbrief", content = "Größe: **10 €**" });
+        // Das Schaubild besteht nur aus Text. Ohne Schriften im App-Pool wäre es leer, und der Server würde es ablehnen.
+        const string Drawing = "```svg\n<svg viewBox=\"0 0 200 50\"><text y=\"40\" font-family=\"Arial\" font-size=\"40\">Größe</text></svg>\n```";
+        (isError, text) = await CallAsync(admin, "create_docx", new { filename = "Brief", template = "Geschäftsbrief", content = $"Größe: **10 €**\n\n{Drawing}" });
         Assert.False(isError, text);
-        (isError, text) = await CallAsync(admin, "read_docx", new { file = (string)JsonNode.Parse(text)!["file_id"]! });
+        var letter = (string)JsonNode.Parse(text)!["file_id"]!;
+        (isError, text) = await CallAsync(admin, "read_docx", new { file = letter });
         Assert.False(isError, text);
         Assert.Contains("Größe: **10 €**", text, StringComparison.Ordinal);
+        Assert.Contains("[image: Diagramm", text, StringComparison.Ordinal);
+        var seen = await InvokeAsync(admin, "view_images", new { file = letter });
+        Assert.Contains(seen.Content, item => item is EmbeddedResourceBlock { Resource: BlobResourceContents { MimeType: "image/png" } });
 
         (isError, text) = await CallAsync("abgelaufen", "list_templates", new { });
         Assert.True(isError, text);
@@ -112,6 +118,12 @@ public sealed class OpenWebUiTests
 
     private static async Task<(bool IsError, string Text)> CallAsync(string token, string tool, object arguments)
     {
+        var result = await InvokeAsync(token, tool, arguments);
+        return (result.IsError ?? false, Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+    }
+
+    private static async Task<CallToolResult> InvokeAsync(string token, string tool, object arguments)
+    {
         await using var client = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
         {
             Endpoint = new Uri(Server!),
@@ -119,7 +131,6 @@ public sealed class OpenWebUiTests
             AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
         }));
         var given = JsonSerializer.SerializeToElement(arguments).EnumerateObject().ToDictionary(entry => entry.Name, entry => (object?)entry.Value);
-        var result = await client.CallToolAsync(tool, given);
-        return (result.IsError ?? false, Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+        return await client.CallToolAsync(tool, given);
     }
 }

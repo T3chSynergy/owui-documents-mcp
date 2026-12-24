@@ -178,6 +178,7 @@ internal sealed class PresentationView(OfficeFile file)
     {
         var kind = Kind(shape);
         var role = shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : kind;
+        role += kind == "group" ? "" : string.Concat(Media.NamesIn(Package, slide, shape.Node).Select(image => " " + image));
         var box = _deck.Position(shape, layout);
         var head = $"{indent}- \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
         if (kind == "group")

@@ -281,7 +281,7 @@ internal sealed class WorkbookView(WorkbookContent book)
         var package = book.File.Package;
         var charts = new List<string>();
         var boxes = new List<string>();
-        var images = 0;
+        var images = new List<string>();
         foreach (var part in package.Related(owner, "drawing"))
         {
             foreach (var anchor in package.Tree(part).Elements())
@@ -289,13 +289,13 @@ internal sealed class WorkbookView(WorkbookContent book)
                 boxes.AddRange(anchor.Descendants(Ns.Xdr + "txBody")
                     .Select(body => string.Join(" / ", body.Elements(Ns.A + "p").Select(p => p.Descendants(Ns.A + "t").TextOf()).Where(text => text.Length > 0)))
                     .Where(text => text.Length > 0).Select(text => $"'{text}'"));
-                images += anchor.Descendants(Ns.Xdr + "pic").Count();
                 var from = anchor.Element(Ns.Xdr + "from");
                 var place = int.TryParse(from?.Element(Ns.Xdr + "row")?.Value, CultureInfo.InvariantCulture, out var row)
                     && int.TryParse(from?.Element(Ns.Xdr + "col")?.Value, CultureInfo.InvariantCulture, out var column)
                     && row is >= 0 and < CellRef.MaxRow && column is >= 0 and < CellRef.MaxColumn
                         ? $" at {CellRef.Address(row + 1, column + 1)}"
                         : "";
+                images.AddRange(Media.NamesIn(package, part, anchor).Select(image => image + place));
                 foreach (var node in anchor.Descendants(Ns.C + "chart"))
                 {
                     if (package.Relation(part, node.Get(Ns.R + "id")) is { } relation && package.Contains(relation.Target))
@@ -313,10 +313,7 @@ internal sealed class WorkbookView(WorkbookContent book)
         }
 
         AddList(lines, "Text boxes", boxes, "text boxes");
-        if (images > 0)
-        {
-            lines.Add($"Images: {images}");
-        }
+        AddList(lines, "Images", images, "images");
     }
 
     private static string DescribeChart(XElement chart, string place)

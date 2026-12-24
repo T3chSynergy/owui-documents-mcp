@@ -5,6 +5,7 @@ using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
 
 namespace OwuiDocumentsMcp.Word;
@@ -95,6 +96,9 @@ internal sealed partial class MarkdownRenderer(
                 _quotes++;
                 Blocks(quote);
                 _quotes--;
+                break;
+            case FencedCodeBlock diagram when Diagram.Is(diagram.Info):
+                Picture(Paragraph(), Diagram.Draw(diagram.Lines.ToString()), diagram.Arguments is { Length: > 0 } title ? title : "Diagramm");
                 break;
             case CodeBlock code:
                 Code(code.Lines.ToString().TrimEnd('\n'));
@@ -265,6 +269,10 @@ internal sealed partial class MarkdownRenderer(
         {
             PageBreak();
         }
+        else if (html.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) && html.EndsWith("</svg>", StringComparison.OrdinalIgnoreCase))
+        {
+            Picture(Paragraph(), Diagram.Draw(html), "Diagramm");
+        }
         else if (!html.StartsWith("<!--", StringComparison.Ordinal))
         {
             Paragraph().Add(Run(html, default));
@@ -432,7 +440,7 @@ internal sealed partial class MarkdownRenderer(
                     Inline(paragraph, emphasis, emphasis.DelimiterCount == 2 ? look with { Bold = true } : look with { Italic = true });
                     break;
                 case LinkInline { IsImage: true } image:
-                    Image(paragraph, image);
+                    Picture(paragraph, editor.Images[image.Url ?? ""], MarkdownText.Plain(image));
                     break;
                 case LinkInline link:
                     Inline(paragraph, link, look with { Link = link.Url });
@@ -519,9 +527,8 @@ internal sealed partial class MarkdownRenderer(
         return run;
     }
 
-    private void Image(XElement paragraph, LinkInline link)
+    private void Picture(XElement paragraph, byte[] data, string description)
     {
-        var data = editor.Images[link.Url ?? ""];
         var info = ImageInfo.Read(data);
         // Höchstens so breit wie der Text und 20 cm hoch.
         var scale = Math.Min(1.0, Math.Min((double)editor.TextWidth(anchor) / info.WidthEmu, 7_200_000.0 / info.HeightEmu));
@@ -530,7 +537,6 @@ internal sealed partial class MarkdownRenderer(
         var name = package.FreeName($"word/media/image{{0}}.{info.Extension}");
         package.Add(name, data, info.MimeType);
         var id = editor.NextDrawingId();
-        var description = MarkdownText.Plain(link);
 
         static XElement A(string name, params object?[] content) => new(Ns.A + name, content);
         static XElement P(string name, params object?[] content) => new(Ns.Pic + name, content);

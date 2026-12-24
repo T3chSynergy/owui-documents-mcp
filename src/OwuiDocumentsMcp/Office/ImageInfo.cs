@@ -26,7 +26,7 @@ internal sealed record ImageInfo(string Extension, string MimeType, int Width, i
 
         return found is { Width: > 0, Height: > 0 }
             ? found
-            : throw new DocumentException("Only PNG, JPEG, GIF and BMP images can be placed in a document.");
+            : throw new DocumentException("Only PNG, JPEG, GIF, BMP, WebP and SVG images can be placed in a document.");
     }
 
     private static double Dpi(double value) => value is >= 20 and <= 2400 ? value : 96;
