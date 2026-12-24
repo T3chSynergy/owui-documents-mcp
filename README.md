@@ -113,6 +113,9 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   nah am Original, Zeilenumbrüche können leicht abweichen. Es fehlen Animationen, 3D und die meisten Effekte. Was der
   Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Word und Excel
   zeigt er nicht als Bild.
+- **Vorschau in Open WebUI:** Sie zeigt Präsentationen nur vereinfacht. Farben und Ausrichtung aus dem Folienmaster,
+  Aufzählungszeichen und manche Diagramme fehlen dort, lange Überschriften sind abgeschnitten. Maßgeblich ist die
+  heruntergeladene Datei in PowerPoint.
 - Animationen und Pivot-Tabellen kann das Modell nicht neu anlegen. In bearbeiteten Dateien bleiben vorhandene
   erhalten.
 - Eine Sitzung gilt in Open WebUI standardmäßig 15 Minuten. Dauert eine einzelne Antwort länger, schlagen weitere
