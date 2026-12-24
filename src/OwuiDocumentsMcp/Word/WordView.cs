@@ -214,7 +214,7 @@ internal sealed class WordView
                 text = $"[{block.Number}] ({StyleName(block.Node)}{ListInfo(block.Node)}) {(level is { } depth ? new string('#', depth) + " " : "")}{content}";
             }
 
-            text = string.Join('\n', [text, .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
+            text = string.Join('\n', [text, .. Data(block.Node), .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
             if (block.Control is not null && block.Control != control)
             {
                 text = $"(content control {block.Control})\n{text}";
@@ -233,6 +233,15 @@ internal sealed class WordView
 
         return string.Join('\n', lines);
     }
+
+    /// <summary>
+    /// Die Daten der Diagramme und die Felder der SmartArt-Grafiken eines Blocks. Sie stehen nicht im Text, deshalb folgen
+    /// sie auf eigenen Zeilen.
+    /// </summary>
+    private IEnumerable<string> Data(XElement block) =>
+        WordParts.Charts(_file.Package, _parts.Main, block).Select(part => $"    ⟦data of the {string.Join("\n    ", ChartReader.Describe(_file.Package.Tree(part)))}⟧")
+            .Concat(SmartArt.All(_file.Package, _parts.Main, block).Select(art => art.Describe()).Where(boxes => boxes.Count > 0)
+                .Select(boxes => $"    ⟦boxes of the SmartArt:\n    {string.Join("\n    ", boxes)}⟧"));
 
     private string StyleName(XElement paragraph) => _parts.Styles.OfParagraph(paragraph)?.Name ?? "Normal";
 

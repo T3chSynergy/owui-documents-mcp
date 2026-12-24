@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using OwuiDocumentsMcp.Office;
 using OwuiDocumentsMcp.Tools;
@@ -89,21 +87,33 @@ internal sealed partial class WorkbookEditor
 
     public void Apply(IEnumerable<SheetInput> inputs)
     {
+        // Alle Adressen im Aufruf meinen die Datei, wie das Modell sie gelesen hat. Deshalb kommen zuerst die Inhalte und
+        // erst danach die Änderungen, die Zeilen, Spalten und Blätter verschieben.
+        var sheets = new List<(SheetEditor Sheet, SheetInput Input)>();
         foreach (var input in inputs)
         {
             var name = input.Name.Trim();
             var sheet = Sheets().Find(known => known.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? AddSheet(name);
             sheet.Apply(input);
+            sheets.Add((sheet, input));
+        }
+
+        sheets.ForEach(entry => entry.Sheet.Arrange(entry.Input));
+        foreach (var (sheet, input) in sheets)
+        {
+            if (input.NewName is { } name)
+            {
+                RenameSheet(sheet, name.Trim());
+            }
         }
     }
 
+    /// <summary>Fügt Zeilen oder Spalten ein oder löscht sie.</summary>
+    public void Shift(SheetEditor sheet, LineShift shift) => new LineEditor(this, sheet, shift).Run();
+
     private SheetEditor AddSheet(string name)
     {
-        if (name.Length is 0 or > 31 || name.IndexOfAny(['[', ']', ':', '*', '?', '/', '\\']) >= 0 || name[0] == '\'' || name[^1] == '\'')
-        {
-            throw new DocumentException($"'{name}' is not a valid sheet name (at most 31 characters, none of []:*?/\\).");
-        }
-
+        CheckName(name);
         var nodes = _workbook.Element(Ns.S + "sheets")!;
         if (_isBlank && nodes.Elements().First() is var first && first.Get("name") == BlankSheet)
         {
@@ -123,6 +133,8 @@ internal sealed partial class WorkbookEditor
             new XAttribute(Ns.R + "id", Package.Relate(_main, "worksheet", part))));
         return _sheets[name] = new SheetEditor(this, name, part, isNew: true);
     }
+
+    public void SyncHeaders() => Sheets().ForEach(sheet => sheet.SyncHeaders());
 
     // Platzhalter
 
@@ -197,7 +209,7 @@ internal sealed partial class WorkbookEditor
             var columns = sheet.Cells.Keys.Where(key => key.Row == row).Select(key => key.Column).ToList();
             if (entries.Count > 1)
             {
-                InsertRows(sheet, row, entries.Count - 1);
+                Shift(sheet, LineShift.Insert(sheet.Name, isColumn: false, row, entries.Count - 1, isRepeat: true));
                 sheet.CopyRow(row, entries.Count - 1);
             }
 
@@ -216,97 +228,6 @@ internal sealed partial class WorkbookEditor
                     }
                 }
             }
-        }
-    }
-
-    /// <summary>Fügt unter einer Zeile leere Zeilen ein und passt alles an, was auf die Zeilen danach verweist.</summary>
-    public void InsertRows(SheetEditor sheet, int row, int count)
-    {
-        string Move(string references, bool isRule) => string.Join(' ', references.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(piece =>
-        {
-            // Eine Regel für die wiederholte Zelle gilt für alle ihre Kopien.
-            var area = isRule && !piece.Contains(':', StringComparison.Ordinal) && CellRef.Split(piece).Row == row ? $"{piece}:{piece}" : piece;
-            return Formulas.InsertRows(area, sheet.Name, sheet.Name, row, count);
-        }));
-
-        void MoveFormula(XElement node, string own)
-        {
-            if (node.Value.Length > 0)
-            {
-                node.Value = Formulas.InsertRows(node.Value, own, sheet.Name, row, count);
-            }
-        }
-
-        var sheets = Sheets();
-        sheet.ShiftRows(row, count);
-        foreach (var other in sheets)
-        {
-            foreach (var node in other.Root.Descendants().Where(node =>
-                node.Name == Ns.S + "f" || node.Name == Ns.S + "formula" || node.Name == Ns.S + "formula1" || node.Name == Ns.S + "formula2"
-                || node.Name == Ns.Xm + "f"))
-            {
-                MoveFormula(node, other.Name);
-            }
-
-            foreach (var chart in Package.Related(other.Part, "drawing").SelectMany(drawing => Package.Related(drawing, "chart")))
-            {
-                Package.Tree(chart).Descendants(Ns.C + "f").ToList().ForEach(node => MoveFormula(node, other.Name));
-            }
-        }
-
-        DefinedNameNodes.ToList().ForEach(node => MoveFormula(node, ""));
-        foreach (var node in sheet.Root.Descendants().Where(node => node.Name != Ns.S + "c" && node.Name != Ns.S + "row"))
-        {
-            if (node.Get("ref") is { Length: > 0 } reference
-                // Eine verbundene Zelle in der wiederholten Zeile wird kopiert, nicht gestreckt.
-                && !(node.Name.LocalName == "mergeCell" && CellRef.Bounds(reference).Bottom == row))
-            {
-                node.Set("ref", Move(reference, isRule: false));
-            }
-
-            if (node.Get("sqref") is { Length: > 0 } rule)
-            {
-                node.Set("sqref", Move(rule, isRule: true));
-            }
-
-            if (node.Name == Ns.Xm + "sqref")
-            {
-                node.Value = Move(node.Value, isRule: true);
-            }
-
-            if (node.Name.LocalName == "brk" && node.Parent?.Name.LocalName == "rowBreaks" && node.Int("id") >= row)
-            {
-                node.Set("id", node.Int("id") + count);
-            }
-        }
-
-        foreach (var node in sheet.Tables().SelectMany(table => table.DescendantsAndSelf()).Where(node => node.Get("ref") is not null))
-        {
-            node.Set("ref", Move(node.Get("ref")!, isRule: false));
-        }
-
-        foreach (var node in Package.Related(sheet.Part, "drawing").SelectMany(part => Package.Tree(part).Descendants(Ns.Xdr + "row")))
-        {
-            if ((int)node >= row)
-            {
-                node.Value = ((int)node + count).ToString(CultureInfo.InvariantCulture);
-            }
-        }
-
-        foreach (var node in Package.Related(sheet.Part, "comments").SelectMany(part => Package.Tree(part).Descendants(Ns.S + "comment")))
-        {
-            node.Set("ref", Move(node.Get("ref") ?? "", isRule: false));
-        }
-
-        foreach (var part in Package.Related(sheet.Part, "vmlDrawing"))
-        {
-            // Die Kästchen der Kommentare stehen in VML, das nicht immer gültiges XML ist.
-            var text = CommentRow().Replace(Encoding.UTF8.GetString(Package.Read(part)), match =>
-            {
-                var line = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-                return $"{match.Groups[1].Value}{(line >= row ? line + count : line)}{match.Groups[3].Value}";
-            });
-            Package.Write(part, Encoding.UTF8.GetBytes(text));
         }
     }
 
@@ -364,7 +285,4 @@ internal sealed partial class WorkbookEditor
         "definedNames", "calcPr", "oleSize", "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTagTypes", "webPublishing",
         "fileRecoveryPr", "webPublishObjects", "extLst",
     ];
-
-    [GeneratedRegex(@"(<x:Row>\s*)(\d+)(\s*</x:Row>)")]
-    private static partial Regex CommentRow();
 }

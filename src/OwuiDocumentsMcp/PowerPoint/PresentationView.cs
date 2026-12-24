@@ -182,7 +182,7 @@ internal sealed class PresentationView(OfficeFile file)
         var lines = new List<string>();
         foreach (var paragraph in body?.Elements(Ns.A + "p") ?? [])
         {
-            var text = Text(paragraph, part);
+            var text = DrawingText.Read(Package, part, paragraph);
             if (!string.IsNullOrWhiteSpace(text))
             {
                 lines.Add(new string(' ', 2 * Math.Clamp(paragraph.Element(Ns.A + "pPr").Int("lvl"), 0, 8)) + text);
@@ -192,52 +192,6 @@ internal sealed class PresentationView(OfficeFile file)
         return lines;
     }
 
-    private string Text(XElement paragraph, string part)
-    {
-        var (text, marked, target) = (new StringBuilder(), new MarkedText(), (string?)null);
-        foreach (var node in paragraph.Elements())
-        {
-            switch (node.Name.LocalName)
-            {
-                case "r":
-                    var properties = node.Element(Ns.A + "rPr");
-                    var link = Package.Relation(part, properties?.Element(Ns.A + "hlinkClick")?.Get(Ns.R + "id")) is { IsExternal: true } relation ? relation.Target : null;
-                    if (link != target)
-                    {
-                        Flush(link is null ? ' ' : '[');
-                        text.Append(link is null ? "" : "[");
-                        target = link;
-                    }
-
-                    marked.Write((node.Element(Ns.A + "t")?.Value ?? "").Replace('\n', ' '), Look(properties));
-                    break;
-                case "br":
-                    Flush(' ');
-                    target = null;
-                    text.Append(" / ");
-                    break;
-                case "fld":
-                    Flush('{');
-                    target = null;
-                    text.Append(CultureInfo.InvariantCulture, $"{{{node.Get("type") ?? "field"}: {node.Element(Ns.A + "t")?.Value}}}");
-                    break;
-            }
-        }
-
-        Flush(' ');
-        return text.ToString();
-
-        void Flush(char next)
-        {
-            text.Append(marked.Take(text.Length > 0 ? text[^1] : ' ', target is null ? next : ']'));
-            text.Append(target is null ? "" : $"]({target})");
-        }
-    }
-
-    /// <summary>Fett, kursiv und durchgestrichen als Buchstaben b, i und s.</summary>
-    internal static string Look(XElement? properties) =>
-        $"{(properties.Flag("b") ? "b" : "")}{(properties.Flag("i") ? "i" : "")}{(properties?.Get("strike") is null or "noStrike" ? "" : "s")}";
-
     private List<string> Table(XElement table, string part) =>
     [
         .. table.Elements(Ns.A + "tr").Select(row => "| " + string.Join(" | ", row.Elements(Ns.A + "tc").Select(cell =>
@@ -246,52 +200,11 @@ internal sealed class PresentationView(OfficeFile file)
                 : string.Join(" / ", Paragraphs(cell.Element(Ns.A + "txBody"), part)).Replace("|", "\\|", StringComparison.Ordinal))) + " |"),
     ];
 
-    private List<string> Chart(string slide, XElement data)
-    {
-        if (Package.Relation(slide, data.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is not { } relation || !Package.Contains(relation.Target))
-        {
-            return [];
-        }
-
-        static IEnumerable<string> Points(XElement? source)
-        {
-            var points = source?.Descendants(Ns.C + "pt").DistinctBy(point => point.Int("idx")).ToDictionary(point => point.Int("idx"), point => point.Element(Ns.C + "v")?.Value ?? "") ?? [];
-            var count = Math.Max(source?.Descendants(Ns.C + "ptCount").FirstOrDefault().Int("val") ?? 0, points.Keys.DefaultIfEmpty(-1).Max() + 1);
-            return Enumerable.Range(0, Math.Min(count, 2000)).Select(index => points.GetValueOrDefault(index, "-"));
-        }
-
-        static string Number(string text) =>
-            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? WorkbookView.ShowNumber(number) : text;
-
-        var chart = Package.Tree(relation.Target);
-        var title = ChartReader.Title(chart);
-        var lines = new List<string> { $"{ChartReader.Kind(chart)} chart{(title.Length > 0 ? $" '{title}'" : "")}" };
-        foreach (var (_, plot) in ChartReader.Plots(chart))
-        {
-            var series = plot.Elements(Ns.C + "ser").ToList();
-            var categories = string.Join(", ", Points(series.FirstOrDefault()?.Element(Ns.C + "cat")));
-            if (categories.Length > 0)
-            {
-                lines.Add($"  categories: {categories}");
-            }
-
-            foreach (var node in series)
-            {
-                var name = node.Element(Ns.C + "tx")?.Descendants(Ns.C + "v").FirstOrDefault()?.Value ?? "series";
-                if (node.Element(Ns.C + "xVal") is { } x)
-                {
-                    lines.Add($"  {name} x: {string.Join(", ", Points(x).Select(Number))}");
-                }
-
-                lines.Add($"  {name}: {string.Join(", ", Points(node.Element(Ns.C + "val") ?? node.Element(Ns.C + "yVal")).Select(Number))}");
-            }
-        }
-
-        return lines;
-    }
+    private List<string> Chart(string slide, XElement data) =>
+        Package.Relation(slide, data.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is { } relation && Package.Contains(relation.Target)
+            ? ChartReader.Describe(Package.Tree(relation.Target))
+            : [];
 
     private List<string> SmartArt(string slide, XElement data) =>
-        Package.Relation(slide, data.Element(Ns.Dgm + "relIds")?.Get(Ns.R + "dm")) is { } relation && Package.Contains(relation.Target)
-            ? [.. Package.Tree(relation.Target).Descendants(Ns.A + "p").Select(p => p.Descendants(Ns.A + "t").TextOf()).Where(text => !string.IsNullOrWhiteSpace(text))]
-            : [];
+        Office.SmartArt.In(Package, slide, data)?.Describe() ?? [];
 }

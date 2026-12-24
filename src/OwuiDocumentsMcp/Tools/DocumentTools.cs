@@ -70,12 +70,12 @@ internal sealed class DocumentTools(
         Tool<ReadDocxInput>(
             "read_docx",
             "Read Word file",
-            "Read a Word file block by block with styles, lists, tables, links, fields, images, notes, comments and tracked changes.",
+            "Read a Word file block by block with styles, lists, tables, chart data, SmartArt, links, fields, images, notes, comments and tracked changes.",
             (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ReadDocx(file, input, _options.MaxOutputCharacters), cancel)),
         Tool<ReadPptxInput>(
             "read_pptx",
             "Read PowerPoint file",
-            "Read slides of a PowerPoint file: every shape with position and text, tables, chart data, notes and comments.",
+            "Read slides of a PowerPoint file: every shape with position and text, tables, chart data, SmartArt, notes and comments.",
             (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ReadPptx(file, input, _options.MaxOutputCharacters), cancel)),
         Tool<ViewImagesInput>(
             "view_images",
@@ -103,7 +103,7 @@ internal sealed class DocumentTools(
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
 
-            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
+            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `change_charts` and `change_smartart` change charts and SmartArt, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {
@@ -123,6 +123,8 @@ internal sealed class DocumentTools(
             Create an Excel file with formulas, tables and charts, from a template, or as an edited copy.
 
             Use formulas for everything that can be calculated. They are checked and calculated. With a template all its formats, charts and formulas stay, new rows below a table extend it, and formulas move along.
+
+            To edit an existing workbook, pass it as `template` and read the place with read_xlsx first. In `sheets`, name an existing sheet to change its cells, to insert or delete rows and columns, or to rename it. `delete_sheets` and `sheet_order` arrange the sheets. Formulas, charts, tables and rules follow everywhere. The result names formulas that lost cells they need, correct those. All the rest stays untouched.
             """,
             async (input, token, cancel) =>
             {
@@ -138,7 +140,7 @@ internal sealed class DocumentTools(
 
             The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
 
-            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `change_shapes` moves, resizes, rewrites or deletes single shapes, and `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
+            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
             """,
             async (input, token, cancel) =>
             {

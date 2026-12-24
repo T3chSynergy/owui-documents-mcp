@@ -431,7 +431,8 @@ internal sealed class SlidePainter : IDisposable
         var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
         if (flow.Height > space + Tolerance)
         {
-            Hint($"the text of \"{shape.Name}\" needs {Cm(flow.Height)} cm height, but there is room for {Cm(space)} cm");
+            // Die Formen in der Zeichnung eines SmartArt haben keine Namen.
+            Hint($"the text of {(shape.Name.Length > 0 ? $"\"{shape.Name}\"" : "a SmartArt box")} needs {Cm(flow.Height)} cm height, but there is room for {Cm(space)} cm");
         }
     }
 

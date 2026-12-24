@@ -12,7 +12,8 @@ internal static class SlideOrder
     /// <param name="deleted">Auswahl wie "4" oder "2,5-7".</param>
     /// <param name="order">Neue Reihenfolge wie "1,3,2,4-9".</param>
     /// <param name="after">Zu jeder neuen Folie die vorhandene, auf die sie folgt. 0 heißt ganz vorn, ohne Angabe ans Ende.</param>
-    public static List<SlidePlace> Plan(int total, string? deleted, string? order, IReadOnlyList<int?> after)
+    /// <param name="added">Wie viele davon ganz neu sind. Die übrigen sind Kopien.</param>
+    public static List<SlidePlace> Plan(int total, string? deleted, string? order, IReadOnlyList<int?> after, int added = int.MaxValue)
     {
         var gone = string.IsNullOrWhiteSpace(deleted) ? [] : Selection.Parse(deleted, total, "delete_slides", "slides").ToHashSet();
         var sequence = Enumerable.Range(1, total).ToList();
@@ -35,7 +36,7 @@ internal static class SlideOrder
         {
             if (number < 0 || number > total)
             {
-                throw new DocumentException($"slides[{index}].after_slide: slide {number} does not exist. Use 0 to {total}, or leave it out for the end.");
+                throw new DocumentException($"{(index < added ? $"slides[{index}]" : $"copy_slides[{index - added}]")}.after_slide: slide {number} does not exist. Use 0 to {total}, or leave it out for the end.");
             }
         }
 
@@ -59,7 +60,7 @@ internal static class SlideOrder
         var sequence = Selection.All(order, total, "slide_order", "slides").Where(number => !gone.Contains(number)).ToList();
         if (sequence.GroupBy(number => number).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
-            throw new DocumentException($"slide_order: slide {twice.Key} appears twice. Slides can be moved, but not copied.");
+            throw new DocumentException($"slide_order: slide {twice.Key} appears twice. To duplicate a slide use copy_slides.");
         }
 
         var missing = Enumerable.Range(1, total).Where(number => !gone.Contains(number) && !sequence.Contains(number)).ToList();

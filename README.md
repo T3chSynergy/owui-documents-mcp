@@ -7,7 +7,7 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 - **Lesen, was im Dokument steckt.** Bei Excel sieht das Modell Formeln und ihre Ergebnisse, Tabellen, Namen,
   Diagramme, bedingte Formate, Eingaberegeln, Kommentare und Fehlerwerte. Bei Word kommen Gliederung,
   Formatvorlagen, Listen, Tabellen, Kopf- und Fußzeilen, Felder, Fußnoten, Kommentare und nachverfolgte Änderungen
-  dazu, bei PowerPoint Layouts, Platzhalter, Tabellen, Diagrammdaten und Notizen. Bilder im Dokument, etwa
+  dazu, bei PowerPoint Layouts, Platzhalter, Tabellen, Diagrammdaten, SmartArt und Notizen. Bilder im Dokument, etwa
   Bildschirmfotos, sieht sich ein Modell mit Bildverständnis selbst an.
 - **Erstellen mit echten Office-Elementen.** Es entstehen Formeln, Formatvorlagen, Listen, Inhaltsverzeichnisse und
   bearbeitbare Diagramme statt Bildern oder nachgebautem Text. Excel-Formeln prüft und berechnet der Server, damit
@@ -18,9 +18,11 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
   Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
-  Absätze, Tabellenzeilen und Bilder. In PowerPoint ordnet und löscht es Folien und verschiebt, beschriftet oder
-  entfernt einzelne Formen. Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare,
-  Querverweise und Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+  Absätze, Tabellenzeilen und Bilder. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter ein oder löscht sie,
+  und alle Formeln, Diagramme und Regeln passen sich an. In PowerPoint ordnet, verdoppelt und löscht es Folien und
+  ändert einzelne Formen und Tabellen. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word.
+  Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und
+  Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
   in Word einzeln annimmt oder ablehnt. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
 
@@ -62,6 +64,8 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
 - „Sieh dir die Folien an. Wo ist zu viel Text, und was ist schlecht lesbar? Korrigiere das.“
 - „Lösche Folie 4, zieh die Zeitplanung nach vorn und tausche das alte Logo gegen das angehängte.“
+- „Entferne in der Kalkulation die Spalte Rabatt und das Blatt Entwurf. Rechnet danach noch alles richtig?“
+- „Verdopple die Folie mit den Umsätzen und trag im Diagramm der Kopie die Zahlen für 2026 ein.“
 
 | Werkzeug | Aufgabe |
 | --- | --- |
@@ -69,12 +73,12 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 | `inspect_document` | Aufbau einer Datei oder Vorlage, immer der erste Schritt |
 | `read_xlsx` | Zellen mit Werten, Formeln und Ergebnissen, auf Wunsch mit Formaten |
 | `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Kommentaren und Änderungen |
-| `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten und Notizen |
+| `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten, SmartArt und Notizen |
 | `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
 | `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
-| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen und Bilder ändern, mit Überarbeitungen und Kommentaren |
-| `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie |
-| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, ordnen und löschen, Formen verschieben, beschriften und löschen, Bilder tauschen |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen, Diagramme, SmartArt und Bilder ändern, mit Überarbeitungen und Kommentaren |
+| `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie: Zellen ändern, Zeilen, Spalten und Blätter einfügen und löschen, Blätter umbenennen und ordnen |
+| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, verdoppeln, ordnen und löschen, Formen verschieben, beschriften und löschen, Tabellen, Diagramme und SmartArt ändern, Bilder tauschen |
 
 Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
 Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
@@ -107,10 +111,18 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Dokument unter „Änderungen nachverfolgen“ eingestellt ist. Gefüllte Platzhalter sind nie markiert.
 - Hat ein Absatz oder Wort in Word schon eine markierte Formatänderung einer anderen Person, wird eine weitere
   Formatänderung daran nicht eigens markiert. Word kennt je Stelle nur eine.
-- **Excel bearbeiten:** Das Modell ändert Zellen und fügt Zeilen, Tabellen, Diagramme und Blätter hinzu. Zeilen, Spalten
-  oder Blätter löschen kann es nicht.
-- **PowerPoint bearbeiten:** In vorhandenen Tabellen ersetzt das Modell nur Wörter. SmartArt und die Zahlen vorhandener
-  Diagramme ändert es nicht. Folien kann es verschieben, aber nicht verdoppeln.
+- **Excel bearbeiten:** Braucht eine Formel eine gelöschte Zelle, steht dort danach `#REF!`, wie in Excel auch. Der Server
+  nennt dem Modell jede solche Formel. Nicht löschen oder einfügen kann das Modell Zeilen und Spalten, die eine
+  Pivot-Tabelle, eine Datentabelle oder eine mehrzellige Matrixformel zerschneiden würden. Zahlen vorhandener Diagramme
+  ändern sich in Excel über ihre Zellen. SmartArt in Excel-Dateien ändert das Modell nicht.
+- **Diagramme in Word und PowerPoint:** Holt ein Diagramm seine Zahlen aus einer verknüpften Excel-Datei, ändert der
+  Server sie nicht. In Punkt-, Blasen- und Kursdiagrammen ändert das Modell Werte, fügt aber keine Reihen hinzu.
+- **SmartArt:** Fügt das Modell Felder hinzu oder entfernt welche, ordnet Office die Grafik beim Öffnen neu an. Bis man
+  die Datei in Word oder PowerPoint gespeichert hat, zeigen `view_slides` und andere Vorschauen sie nicht. Neue SmartArt
+  legt das Modell nicht an.
+- **Folien verdoppeln:** Kommentare zur Folie bleiben beim Original.
+- **Überarbeitungen in Word:** Änderungen an Diagrammen und SmartArt kann Word nicht nachverfolgen. Der Server schreibt
+  sie direkt ins Dokument und sagt das dem Modell.
 - Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
   schreibt aber keine.
 - **Bilder:** Bilder in den Windows-Formaten EMF und WMF und als TIFF kann der Server dem Modell nicht zeigen. In

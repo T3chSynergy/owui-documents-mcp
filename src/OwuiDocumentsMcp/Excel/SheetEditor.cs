@@ -40,7 +40,7 @@ internal sealed partial class SheetEditor
         ExpandSharedFormulas();
     }
 
-    public string Name { get; }
+    public string Name { get; private set; }
 
     public string Part { get; }
 
@@ -524,6 +524,8 @@ internal sealed partial class SheetEditor
 
     // Tabellen
 
+    public void Rename(string name) => Name = name;
+
     public List<XElement> Tables() => [.. _book.Package.Related(Part, "table").Select(_book.Package.Tree)];
 
     /// <summary>Zeilen direkt unter einer Tabelle werden Teil von ihr, wie beim Tippen in Excel.</summary>
@@ -736,26 +738,6 @@ internal sealed partial class SheetEditor
         }
 
         merges?.Set("count", merges.Elements().Count());
-        Index();
-    }
-
-    /// <summary>Schiebt die Zeilen unter einer Zeile nach unten, noch ohne Bezüge anzupassen.</summary>
-    public void ShiftRows(int row, int count)
-    {
-        if (_rowNumbers.Count > 0 && _rowNumbers.Max + count > CellRef.MaxRow)
-        {
-            throw new DocumentException($"{Name}: the rows reach beyond the end of an Excel sheet.");
-        }
-
-        foreach (var (number, node) in Rows.Where(entry => entry.Key > row))
-        {
-            node.Set("r", number + count);
-            foreach (var cell in node.Elements(C))
-            {
-                cell.Set("r", CellRef.Address(number + count, CellRef.Split(cell.Get("r")!).Column));
-            }
-        }
-
         Index();
     }
 

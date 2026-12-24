@@ -102,6 +102,11 @@ internal sealed class WordParts
 
     public static string PlainText(XElement paragraph) => paragraph.Descendants(Ns.W + "t").TextOf();
 
+    /// <summary>Die Teile der Diagramme in einem Block, in ihrer Reihenfolge im Text.</summary>
+    public static IEnumerable<string> Charts(Package package, string part, XElement block) =>
+        block.Descendants(Ns.C + "chart").Select(node => package.Relation(part, node.Get(Ns.R + "id"))?.Target)
+            .OfType<string>().Where(package.Contains).Distinct(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Zeilen oder Zellen, auch wenn sie in Steuerelementen oder Änderungen stecken.</summary>
     public static IEnumerable<XElement> Unwrapped(XElement parent, string name)
     {

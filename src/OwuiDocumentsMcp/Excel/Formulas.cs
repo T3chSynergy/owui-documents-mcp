@@ -242,51 +242,113 @@ internal static partial class Formulas
             return $"{match.Groups[1].Value}{Corner(2)}{second}{match.Groups["spill"].Value}";
         });
 
-    /// <summary>
-    /// Passt eine Formel im Blatt <paramref name="ownSheet"/> an, nachdem unter <paramref name="row"/> von
-    /// <paramref name="sheet"/> Zeilen eingefügt wurden. Ein Bereich, der genau dort endet, wächst mit, denn die Zeile
-    /// ist die wiederholte Zeile einer Vorlage, und eine Summe wie SUM(D10:D10) muss alle Zeilen erfassen.
-    /// </summary>
-    public static string InsertRows(string formula, string ownSheet, string sheet, int row, int count)
-    {
-        int Moved(int line) => line > row ? line + count : line;
+    /// <summary>Was in einer Formel steht, wenn es die Zelle, das Blatt oder die Tabelle nicht mehr gibt.</summary>
+    public const string Lost = "#REF!";
 
+    /// <summary>
+    /// Passt die Bezüge einer Formel an, nachdem Zeilen oder Spalten eingefügt oder gelöscht wurden.
+    /// </summary>
+    /// <param name="formula">Die Formel ohne "=".</param>
+    /// <param name="ownSheet">Das Blatt, in dem sie steht. Es gilt für Bezüge ohne Blattnamen.</param>
+    /// <param name="shift">Die Änderung.</param>
+    /// <param name="at">Die Zelle der Formel vor der Änderung, falls sie in einer steht.</param>
+    public static string Shift(string formula, string ownSheet, LineShift shift, (int Row, int Column)? at = null)
+    {
+        // Eine Formel in der Zeile, neben der eingefügt wird, meint mit einem Bereich bis zu ihrer Zeile nur sich selbst,
+        // etwa eine laufende Summe.
+        var isOwnLine = shift.Sheet.Equals(ownSheet, StringComparison.OrdinalIgnoreCase)
+            && at is var (atRow, atColumn) && (shift.IsColumn ? atColumn : atRow) == (shift.IsFirst ? shift.After + 1 : shift.After);
         return MapReferences(formula, match =>
         {
             var prefix = match.Groups[1].Value;
-            var target = prefix.Length > 0
-                ? prefix[..^1].Trim('\'').Replace("''", "'", StringComparison.Ordinal)
-                : ownSheet;
-            if (match.Groups["cols"].Success || !target.Equals(sheet, StringComparison.OrdinalIgnoreCase))
+            var target = prefix.Length > 0 ? SheetName(prefix[..^1]) : ownSheet;
+            if (match.Groups[shift.IsColumn ? "rows" : "cols"].Success || !target.Equals(shift.Sheet, StringComparison.OrdinalIgnoreCase))
             {
                 return match.Value;
             }
 
-            if (match.Groups["rows"].Success)
+            string? Both(int first, int second, bool isCell, Func<int, string> from, Func<int, string> to)
             {
-                var lines = match.Groups["rows"].Value.Split(':');
-                var (from, to) = (Line(lines[0]), Line(lines[1]));
-                var last = to >= row && row >= from ? to + count : Moved(to);
-                return string.Create(
-                    CultureInfo.InvariantCulture, $"{prefix}{Dollar(lines[0])}{Moved(from)}:{Dollar(lines[1])}{last}");
+                var growth = shift.IsRepeat ? isOwnLine && !isCell ? Growth.Never : Growth.Always : isOwnLine ? Growth.Never : Growth.Lists;
+                return shift.Range(Math.Min(first, second), Math.Max(first, second), growth) is var (low, high)
+                    ? first <= second ? $"{from(low)}:{to(high)}" : $"{from(high)}:{to(low)}"
+                    : null;
             }
 
-            var start = Line(match.Groups[5].Value);
-            var text = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{prefix}{match.Groups[2].Value}{match.Groups[3].Value}{match.Groups[4].Value}{Moved(start)}");
-            if (match.Groups[7].Success)
+            string? text;
+            if (match.Groups[shift.IsColumn ? "cols" : "rows"] is { Success: true } lines)
             {
-                var end = Line(match.Groups[9].Value);
-                var last = end >= row && row >= start ? end + count : Moved(end);
-                text += string.Create(
-                    CultureInfo.InvariantCulture,
-                    $":{match.Groups[6].Value}{match.Groups[7].Value}{match.Groups[8].Value}{last}");
+                var ends = lines.Value.Split(':');
+                int Number(string end) => shift.IsColumn ? CellRef.ColumnNumber(end.TrimStart('$')) : Line(end);
+                string End(string old, int line) => Dollar(old) + (shift.IsColumn ? CellRef.ColumnName(line) : Digits(line));
+                text = Both(Number(ends[0]), Number(ends[1]), isCell: false, line => End(ends[0], line), line => End(ends[1], line));
+            }
+            else
+            {
+                int Number(int group) => shift.IsColumn ? CellRef.ColumnNumber(match.Groups[group + 1].Value) : Line(match.Groups[group + 3].Value);
+                string Corner(int group, int line) =>
+                    match.Groups[group].Value + (shift.IsColumn ? CellRef.ColumnName(line) : match.Groups[group + 1].Value)
+                    + match.Groups[group + 2].Value + (shift.IsColumn ? match.Groups[group + 3].Value : Digits(line));
+                text = match.Groups[7].Success
+                    ? Both(
+                        Number(2),
+                        Number(6),
+                        match.Groups[3].Value == match.Groups[7].Value && match.Groups[5].Value == match.Groups[9].Value,
+                        line => Corner(2, line),
+                        line => Corner(6, line))
+                    : shift.Move(Number(2)) is { } moved ? Corner(2, moved) : null;
             }
 
-            return text + match.Groups["spill"].Value;
+            return text is null ? Lost : prefix + text + match.Groups["spill"].Value;
         });
     }
+
+    /// <summary>Ändert die Blattnamen in einer Formel. Bezüge auf ein Blatt, für das null herauskommt, gehen verloren.</summary>
+    public static string MapSheets(string formula, Func<string, string?> change) =>
+        MapTokens(formula, token =>
+        {
+            var cut = token.LastIndexOf('!');
+            if (cut <= 0 || token[..cut].Contains('[', StringComparison.Ordinal))
+            {
+                return token;
+            }
+
+            var name = SheetName(token[..cut]);
+            var changed = change(name);
+            return changed == name ? token : changed is null ? Lost : $"{CellRef.QuotedSheet(changed)}{token[cut..]}";
+        });
+
+    /// <summary>
+    /// Ändert die Spaltennamen in Bezügen wie Tabelle[Spalte]. Ist <paramref name="change"/> null, gibt es die Tabelle
+    /// nicht mehr. Bezüge auf eine Spalte, für die null herauskommt, gehen verloren.
+    /// </summary>
+    public static string MapColumns(string formula, string table, Func<string, string?>? change) =>
+        MapTokens(formula, token =>
+        {
+            if (!token.StartsWith(table, StringComparison.OrdinalIgnoreCase) || (token.Length > table.Length && token[table.Length] != '['))
+            {
+                return token;
+            }
+
+            if (change is null)
+            {
+                return Lost;
+            }
+
+            var isLost = false;
+            var text = ColumnName().Replace(token[table.Length..], match =>
+            {
+                var name = Escaped().Replace(match.Groups[1].Value, "$1");
+                var changed = change(name);
+                isLost |= changed is null;
+                return changed is null || changed == name ? match.Value : $"[{MustEscape().Replace(changed, "'$0")}]";
+            });
+            return isLost ? Lost : token[..table.Length] + text;
+        });
+
+    private static string SheetName(string prefix) => prefix.Trim('\'').Replace("''", "'", StringComparison.Ordinal);
+
+    private static string Digits(int number) => number.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Ein Bezug auf ganze Spalten oder Zeilen wie B:D, dessen Enden einzeln umgeschrieben werden.</summary>
     private static string Ends(Match match, Func<string, bool, string> change)
@@ -300,14 +362,14 @@ internal static partial class Formulas
 
     private static string Dollar(string text) => text.StartsWith('$') ? "$" : "";
 
-    private static string MapReferences(string formula, MatchEvaluator change)
+    private static string MapReferences(string formula, MatchEvaluator change) =>
+        MapTokens(formula, token => Reference().Match(token) is { Success: true } match ? change(match) : token);
+
+    private static string MapTokens(string formula, Func<string, string> change)
     {
         try
         {
-            return string.Concat(FormulaTokenizer.Split(formula).Select(token =>
-                token.Part == FormulaPart.Reference && Reference().Match(token.Value) is { Success: true } match
-                    ? change(match)
-                    : token.Value));
+            return string.Concat(FormulaTokenizer.Split(formula).Select(token => token.Part == FormulaPart.Reference ? change(token.Value) : token.Value));
         }
         catch (FormatException)
         {
@@ -330,6 +392,16 @@ internal static partial class Formulas
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)\(")]
     private static partial Regex FunctionCall();
+
+    /// <summary>Ein Spaltenname in Tabelle[Spalte] oder Tabelle[[#This Row],[Spalte]]. Vor Sonderzeichen steht ein Apostroph.</summary>
+    [GeneratedRegex(@"\[((?!\#)(?:[^\[\]']|'.)+)\]")]
+    private static partial Regex ColumnName();
+
+    [GeneratedRegex("'(.)", RegexOptions.Singleline)]
+    private static partial Regex Escaped();
+
+    [GeneratedRegex(@"[\[\]#'@]")]
+    private static partial Regex MustEscape();
 
     /// <summary>Tabelle[@Spalte] heißt in der Datei Tabelle[[#This Row],[Spalte]].</summary>
     [GeneratedRegex(@"\[@\[?([^\[\]]+)\]?\]$")]

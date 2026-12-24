@@ -24,11 +24,19 @@ internal sealed class ShapeChanges(PresentationEditor editor)
             throw new DocumentException($"{place}.slide: {change.Slide} is out of range. There are {_slides.Count} slides.");
         }
 
-        var part = _slides[change.Slide - 1];
+        Apply(change, _slides[change.Slide - 1], change.Slide, place);
+    }
+
+    /// <param name="change">Was sich an der Form ändert.</param>
+    /// <param name="part">Der Teil der Folie.</param>
+    /// <param name="number">Ihre Nummer in der neuen Datei, für Hinweise.</param>
+    /// <param name="place">Die Stelle im Aufruf.</param>
+    public void Apply(ShapeEditInput change, string part, int number, string place)
+    {
         var layout = _deck.LayoutOf(part) ?? _deck.Layouts.FirstOrDefault() ?? throw new DocumentException("The template has no slide layouts.");
-        var tree = Presentation.Tree(Package.Tree(part)) ?? throw new DocumentException($"{place}: slide {change.Slide} has no shapes.");
-        var slide = new PresentationEditor.SlideState(change.Slide, part, layout, tree, []);
-        var shape = Find(tree, change.Shape, $"{place}.shape", change.Slide);
+        var tree = Presentation.Tree(Package.Tree(part)) ?? throw new DocumentException($"{place}: the slide has no shapes.");
+        var slide = new PresentationEditor.SlideState(number, part, layout, tree, []);
+        var shape = Find(tree, change.Shape, $"{place}.shape");
         var (moves, writes) = (change.Left is not null || change.Top is not null || change.Width is not null || change.Height is not null, change.Text is not null);
         if (change.Delete == true)
         {
@@ -36,9 +44,14 @@ internal sealed class ShapeChanges(PresentationEditor editor)
             return;
         }
 
-        if (!moves && !writes && change.FontSize is null)
+        if (!moves && !writes && change.FontSize is null && change.Chart is null && change.Table is null)
         {
-            throw new DocumentException($"{place} changes nothing. Pass delete, left, top, width, height, text or font_size.");
+            throw new DocumentException($"{place} changes nothing. Pass delete, left, top, width, height, text, font_size, chart or table.");
+        }
+
+        if (change.Table is { } cells)
+        {
+            ChangeTable(slide, shape, cells, place);
         }
 
         if (moves)
@@ -46,12 +59,19 @@ internal sealed class ShapeChanges(PresentationEditor editor)
             Move(slide, shape, change, place);
         }
 
-        if (writes)
+        if (writes && shape.Node.Name == P + "graphicFrame" && SmartArt.In(Package, part, shape.Node) is { } art)
+        {
+            if (art.Write(change.Text!, editor.Language, $"{place}.text"))
+            {
+                editor.Warnings.Add($"Slide {number}: \"{shape.Name}\" has other boxes now. PowerPoint arranges them when it opens the file. view_slides and other previews cannot show this SmartArt until the file was saved in PowerPoint. Tell the user.");
+            }
+        }
+        else if (writes)
         {
             if (shape.Text is null)
             {
                 throw new DocumentException($"{place}.text: '{shape.Name}' ({PresentationView.Kind(shape)}) takes no text."
-                    + (PresentationView.Kind(shape) == "table" ? " Use `replace` for words in it." : ""));
+                    + (PresentationView.Kind(shape) == "table" ? " Use `table`." : ""));
             }
 
             var text = new ShapeText(editor, slide);
@@ -63,11 +83,47 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         {
             Resize(shape, size, place);
         }
+
+        if (change.Chart is { } data)
+        {
+            var chart = shape.Node.Element(A + "graphic")?.Element(A + "graphicData")?.Element(Ns.C + "chart")?.Get(Ns.R + "id");
+            if (Package.Relation(part, chart) is not { } relation || !Package.Contains(relation.Target))
+            {
+                throw new DocumentException($"{place}.chart: '{shape.Name}' ({PresentationView.Kind(shape)}) is not a chart whose data can be changed.");
+            }
+
+            new ChartEditor(Package, relation.Target, $"{place}.chart").Apply(data);
+        }
+    }
+
+    private void ChangeTable(PresentationEditor.SlideState slide, Shape shape, SlideTableInput change, string place)
+    {
+        if (shape.Node.Element(A + "graphic")?.Element(A + "graphicData")?.Element(A + "tbl") is not { } node)
+        {
+            throw new DocumentException($"{place}.table: '{shape.Name}' ({PresentationView.Kind(shape)}) is not a table.");
+        }
+
+        var writer = new DrawingText(Package, slide.Part, editor.Language);
+        var table = new SlideTable(node, writer, $"{place}.table");
+        var before = table.Height;
+        table.Change(change);
+        writer.DropUnusedLinks();
+        if (table.Height == before || shape.OwnBox is not { } box)
+        {
+            return;
+        }
+
+        box = box with { Height = Math.Max(box.Height, before) + table.Height - before };
+        Place(shape, box);
+        if (shape.Node.Parent == slide.Tree && box.Top + box.Height > _deck.Height)
+        {
+            editor.Warnings.Add($"Slide {slide.Number}: the table \"{shape.Name}\" now needs {Box.Cm(box.Height)} cm and runs over the bottom of the slide. Make it smaller with height and font_size, or split it.");
+        }
     }
 
     private static IEnumerable<Shape> All(XElement tree) => Shape.In(tree).SelectMany(shape => shape.Node.Name == P + "grpSp" ? All(shape.Node).Prepend(shape) : [shape]);
 
-    private static Shape Find(XElement tree, string wanted, string place, int number)
+    private static Shape Find(XElement tree, string wanted, string place)
     {
         var shapes = All(tree).ToList();
         var name = wanted.Trim().Trim('"');
@@ -77,15 +133,15 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         return found.Count switch
         {
             1 => found[0],
-            0 => throw new DocumentException($"{place}: slide {number} has no shape '{wanted}'. "
+            0 => throw new DocumentException($"{place}: the slide has no shape '{wanted}'. "
                 + (shapes.Count == 0 ? "It has none." : $"It has: {string.Join(", ", shapes.Take(60).Select(shape => $"\"{shape.Name}\" (id {shape.Id})"))}")),
-            _ => throw new DocumentException($"{place}: slide {number} has {found.Count} shapes named '{wanted}'. Pass one of the ids instead: {string.Join(", ", found.Select(shape => $"{shape.Id}"))}."),
+            _ => throw new DocumentException($"{place}: the slide has {found.Count} shapes named '{wanted}'. Pass one of the ids instead: {string.Join(", ", found.Select(shape => $"{shape.Id}"))}."),
         };
     }
 
     // Lage
 
-    private void Move(PresentationEditor.SlideState slide, Shape shape, ShapeChangeInput change, string place)
+    private void Move(PresentationEditor.SlideState slide, Shape shape, ShapeEditInput change, string place)
     {
         var old = shape.OwnBox is null && shape.Node.Name == P + "grpSp" ? Around(shape) : _deck.Position(shape, slide.Layout);
         long? Emu(double? value, string name, double lowest)

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using OwuiDocumentsMcp.Excel;
 using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
@@ -244,13 +245,14 @@ internal static class DocumentService
         var changesBlocks = input.Insert is { Count: > 0 } || input.ReplaceBlocks is { Count: > 0 } || input.MoveBlocks is { Count: > 0 }
             || input.ChangeTables is { Count: > 0 } || input.Format is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteBlocks);
         var changesText = changesBlocks || input.Replace is { Count: > 0 } || input.ReplaceImages is { Count: > 0 };
-        if (!hasContent && !changesText && comments.Count == 0 && input.Values is not { Count: > 0 })
+        var changesGraphics = input.ChangeCharts is { Count: > 0 } || input.ChangeSmartart is { Count: > 0 };
+        if (!hasContent && !changesText && !changesGraphics && comments.Count == 0 && input.Values is not { Count: > 0 })
         {
             throw new DocumentException("Pass `content` as Markdown, or together with `template` for example `insert`, `replace_blocks`, `delete_blocks`, `replace`, `comments` or `values`.");
         }
 
         ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
-        ExpectSource(source, changesText, "Changes to existing text need a `template`, the file that is edited.");
+        ExpectSource(source, changesText || changesGraphics, "Changes to existing text need a `template`, the file that is edited.");
         var namesPlaces = comments.Any(comment => comment.Block is not null || comment.ReplyTo is not null);
         ExpectSource(source, namesPlaces, "`block` and `reply_to` of a comment need a `template`, the file they refer to. Use `quote` for new text.");
         var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language, options.ReviewAuthor);
@@ -264,7 +266,7 @@ internal static class DocumentService
             var (tokens, controls) = editor.Parts.Fillable();
             keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
             var hadContent = editor.HasContent;
-            if (changesBlocks || namesPlaces)
+            if (changesBlocks || changesGraphics || namesPlaces)
             {
                 if (input.KeepTemplateContent == false)
                 {
@@ -312,7 +314,7 @@ internal static class DocumentService
             }
         }
 
-        if (input.TrackChanges == true && !tracks)
+        if (input.TrackChanges == true && !tracks && !changesGraphics)
         {
             notes.Add("track_changes had no effect, because no existing text was changed or extended.");
         }
@@ -325,6 +327,7 @@ internal static class DocumentService
             new PictureChanges(editor).Replace(name, Picture(value, images, options.Language));
         }
 
+        ChangeGraphics(input, editor, notes);
         blocks.Apply();
         if (hasContent && !marker)
         {
@@ -358,9 +361,43 @@ internal static class DocumentService
         return result;
     }
 
+    /// <summary>Ändert die Daten von Diagrammen und die Felder von SmartArt.</summary>
+    private static void ChangeGraphics(CreateDocxInput input, WordEditor editor, List<string> notes)
+    {
+        var (package, main) = (editor.Parts.Package, editor.Parts.Main);
+        XElement Block(int number, string place) => editor.Blocks[Selection.Parse($"{number}", editor.Blocks.Count, $"{place}.block", "blocks")[0] - 1].Node;
+        static T Pick<T>(List<T> found, int number, string kind, string place, int block) => number >= 1 && number <= found.Count
+            ? found[number - 1]
+            : throw new DocumentException($"{place}: block {block} has {(found.Count == 0 ? $"no {kind} that can be changed" : $"only {found.Count} of them")}.");
+
+        foreach (var (index, change) in (input.ChangeCharts ?? []).Index())
+        {
+            var place = $"change_charts[{index}]";
+            new ChartEditor(package, Pick([.. WordParts.Charts(package, main, Block(change.Block, place))], change.Chart, "chart", place, change.Block), place).Apply(change);
+        }
+
+        var isRearranged = false;
+        foreach (var (index, change) in (input.ChangeSmartart ?? []).Index())
+        {
+            var place = $"change_smartart[{index}]";
+            isRearranged |= Pick([.. SmartArt.All(package, main, Block(change.Block, place))], change.Number, "SmartArt", place, change.Block).Write(change.Text, editor.Language, $"{place}.text");
+        }
+
+        if (isRearranged)
+        {
+            editor.Warnings.Add("A SmartArt has other boxes now. Word arranges them when it opens the file. Previews cannot show this SmartArt until the file was saved in Word. Tell the user.");
+        }
+
+        if ((input.TrackChanges == true || editor.Revisions is not null) && (input.ChangeCharts is { Count: > 0 } || input.ChangeSmartart is { Count: > 0 }))
+        {
+            notes.Add("Word cannot track changes to charts and SmartArt. They were changed directly. Tell the user.");
+        }
+    }
+
     public static DocumentResult CreateXlsx(CreateXlsxInput input, Source? source)
     {
-        if (input.Sheets is not { Count: > 0 } && (source is null || input.Values is not { Count: > 0 }))
+        var arranges = input.DeleteSheets is { Count: > 0 } || input.SheetOrder is { Count: > 0 };
+        if (input.Sheets is not { Count: > 0 } && (source is null || (input.Values is not { Count: > 0 } && !arranges)))
         {
             throw new DocumentException(source is null && input.Values is { Count: > 0 }
                 ? "`values` needs a `template` with {{placeholders}}. Put cell contents into `sheets`."
@@ -376,6 +413,18 @@ internal static class DocumentService
         }
 
         book.Apply(input.Sheets ?? []);
+        if (input.DeleteSheets is { Count: > 0 } deleted)
+        {
+            book.DeleteSheets(deleted);
+        }
+
+        if (input.SheetOrder is { Count: > 0 } order)
+        {
+            book.OrderSheets(order);
+        }
+
+        book.SyncHeaders();
+        book.ReportLost();
         var (errors, notes) = (new List<string>(), new List<string>());
         if (book.FormulaCells().Any())
         {
@@ -405,12 +454,13 @@ internal static class DocumentService
     public static DocumentResult CreatePptx(CreatePptxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
     {
         var slides = input.Slides ?? [];
-        var changesSlides = input.ChangeShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteSlides)
+        var copies = input.CopySlides ?? [];
+        var changesSlides = copies.Count > 0 || input.ChangeShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteSlides)
             || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null);
         var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
         if (slides.Count == 0 && !fills && !changesSlides)
         {
-            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `delete_slides`, `slide_order`, `replace` or `values`.");
+            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
         }
 
         ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
@@ -441,13 +491,31 @@ internal static class DocumentService
             }
         }
 
-        var places = SlideOrder.Plan(editor.SlideCount, input.DeleteSlides, input.SlideOrder, slides.ConvertAll(slide => slide.AfterSlide));
+        if (copies.FindIndex(copy => copy.Slide < 1 || copy.Slide > editor.SlideCount) is var wrong and >= 0)
+        {
+            throw new DocumentException($"copy_slides[{wrong}].slide: {copies[wrong].Slide} is out of range. There are {editor.SlideCount} slides.");
+        }
+
+        var places = SlideOrder.Plan(
+            editor.SlideCount, input.DeleteSlides, input.SlideOrder, [.. slides.Select(slide => slide.AfterSlide), .. copies.Select(copy => copy.AfterSlide ?? copy.Slide)], slides.Count);
         var arrangement = editor.Arrangement();
+        var copied = new List<XElement>();
         if (source is not null)
         {
             editor.Fill(values);
             replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
             var shapes = new ShapeChanges(editor);
+            var parts = editor.Deck.Slides;
+            foreach (var (index, copy) in copies.Index())
+            {
+                var (part, entry) = editor.Copy(parts[copy.Slide - 1]);
+                copied.Add(entry);
+                foreach (var (number, change) in (copy.Changes ?? []).Index())
+                {
+                    shapes.Apply(change, part, places.IndexOf(new SlidePlace(null, slides.Count + index)) + 1, $"copy_slides[{index}].changes[{number}]");
+                }
+            }
+
             foreach (var (index, change) in (input.ChangeShapes ?? []).Index())
             {
                 shapes.Apply(change, $"change_shapes[{index}]");
@@ -460,7 +528,7 @@ internal static class DocumentService
         }
 
         var added = slides.Select((slide, index) => editor.Add(slide, places.IndexOf(new SlidePlace(null, index)) + 1)).ToList();
-        arrangement.Apply(places, added);
+        arrangement.Apply(places, [.. added, .. copied]);
         var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));
         ReportFilling(result, values, replaced);
         result.Note("notes", notes);

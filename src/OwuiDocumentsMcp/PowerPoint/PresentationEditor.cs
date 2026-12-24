@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using Markdig.Syntax.Inlines;
 using OwuiDocumentsMcp.Excel;
 using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
@@ -320,14 +319,25 @@ internal sealed partial class PresentationEditor
         var part = Package.FreeName("ppt/slides/slide{0}.xml");
         Package.Add(part, SlideRoot("sld", tree), ContentTypes + ".slide+xml");
         Package.Relate(part, "slideLayout", layout.Part);
+        return (new SlideState(number, part, layout, tree, placeholders), AddEntry(part));
+    }
 
+    /// <summary>Verdoppelt eine Folie. Ihren Platz bekommt sie wie eine neue.</summary>
+    public (string Part, XElement Entry) Copy(string slide)
+    {
+        var part = new SlideCopies(Package).Copy(slide);
+        return (part, AddEntry(part));
+    }
+
+    private XElement AddEntry(string part)
+    {
         var list = _deck.Root.Ensure(P + "sldIdLst", PresentationOrder);
         // Nummern von Folien beginnen laut Schema bei 256.
         var id = list.Elements().Select(node => node.Long("id")).Append(255).Max() + 1;
         _deck.Root.Declare("r", Ns.R);
         var entry = new XElement(P + "sldId", new XAttribute("id", id), new XAttribute(Ns.R + "id", Package.Relate(_deck.Main, "slide", part)));
         list.Add(entry);
-        return (new SlideState(number, part, layout, tree, placeholders), entry);
+        return entry;
     }
 
     private static bool TakesText(Shape shape) => shape.Type is "title" or "ctrTitle" or "subTitle" or "body" or "obj";
@@ -483,73 +493,8 @@ internal sealed partial class PresentationEditor
         return properties;
     }
 
-    private readonly record struct Look(bool Bold, bool Italic, bool Strike, string? Link);
-
     internal void Runs(SlideState slide, XElement paragraph, string text, int? size = null) =>
-        Inline(slide, paragraph, MarkdownText.ParseLine(Xml.Clean(text)), default, size);
-
-    private void Inline(SlideState slide, XElement paragraph, ContainerInline? container, Look look, int? size)
-    {
-        void Add(string text, Look with, bool isCode = false)
-        {
-            if (text.Length == 0)
-            {
-                return;
-            }
-
-            paragraph.Add(new XElement(
-                A + "r",
-                new XElement(
-                    A + "rPr",
-                    new XAttribute("lang", _language),
-                    size is null ? null : new XAttribute("sz", size * 100),
-                    with.Bold ? new XAttribute("b", 1) : null,
-                    with.Italic ? new XAttribute("i", 1) : null,
-                    with.Strike ? new XAttribute("strike", "sngStrike") : null,
-                    isCode ? new XElement(A + "latin", new XAttribute("typeface", "Consolas")) : null,
-                    MarkdownText.IsLinkTarget(with.Link)
-                        ? new XElement(A + "hlinkClick", new XAttribute(Ns.R + "id", Package.RelateExternal(slide.Part, "hyperlink", with.Link!)))
-                        : null),
-                new XElement(A + "t", text)));
-        }
-
-        foreach (var node in container ?? Enumerable.Empty<Inline>())
-        {
-            switch (node)
-            {
-                case LiteralInline literal:
-                    Add(literal.Content.ToString(), look);
-                    break;
-                case CodeInline code:
-                    Add(code.Content, look, isCode: true);
-                    break;
-                case HtmlEntityInline entity:
-                    Add(entity.Transcoded.ToString(), look);
-                    break;
-                case AutolinkInline link:
-                    Add(link.Url, look with { Link = link.IsEmail ? "mailto:" + link.Url : link.Url });
-                    break;
-                case HtmlInline html when LineBreakTag().IsMatch(html.Tag):
-                    paragraph.Add(new XElement(A + "br", size is null ? null : new XElement(A + "rPr", new XAttribute("sz", size * 100))));
-                    break;
-                case HtmlInline html:
-                    Add(html.Tag, look);
-                    break;
-                case EmphasisInline { DelimiterChar: '~' } strike:
-                    Inline(slide, paragraph, strike, look with { Strike = true }, size);
-                    break;
-                case EmphasisInline emphasis:
-                    Inline(slide, paragraph, emphasis, emphasis.DelimiterCount == 2 ? look with { Bold = true } : look with { Italic = true }, size);
-                    break;
-                case LinkInline link:
-                    Inline(slide, paragraph, link, link.IsImage ? look : look with { Link = link.Url }, size);
-                    break;
-                case ContainerInline inner:
-                    Inline(slide, paragraph, inner, look, size);
-                    break;
-            }
-        }
-    }
+        new DrawingText(Package, slide.Part, _language).Runs(paragraph, text, size);
 
     internal void Write(SlideState slide, Shape shape, List<SlideLine> lines)
     {
@@ -903,9 +848,6 @@ internal sealed partial class PresentationEditor
 
     [GeneratedRegex(@"\*\*(.+?)\*\*")]
     private static partial Regex Bold();
-
-    [GeneratedRegex(@"^<\s*br\s*/?>$", RegexOptions.IgnoreCase)]
-    private static partial Regex LineBreakTag();
 
     [GeneratedRegex(@"^\s*(?:[-+−]?[\d.,\s]*\d[.,\s]*[%€$£]?|[-–])\s*$")]
     private static partial Regex NumberText();

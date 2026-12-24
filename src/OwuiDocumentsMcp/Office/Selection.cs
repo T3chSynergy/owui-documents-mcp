@@ -37,6 +37,12 @@ internal static class Selection
         return numbers;
     }
 
+    /// <summary>Ein Inhalt für eine Zeile oder Spalte, die derselbe Aufruf löscht. Er wäre sonst ohne Hinweis verloren.</summary>
+    /// <param name="place">Das Argument mit dem Inhalt.</param>
+    /// <param name="line">Die gelöschte Zeile oder Spalte, z. B. "row 4".</param>
+    public static DocumentException Deleted(string place, string line) => new(
+        $"{place} is in {line}, which this call deletes. All rows and columns are numbered as you read them, before anything is deleted or added. Correct the place, or leave it empty.");
+
     /// <summary>Nummern in Kurzform, z. B. "2-5, 8".</summary>
     public static string Show(IEnumerable<int> numbers)
     {

@@ -156,9 +156,20 @@ internal sealed partial class TableChanges(WordEditor editor)
     public void Change(XElement table, TableChangeInput change, string place)
     {
         var rows = Rows(table);
+        var deleted = string.IsNullOrWhiteSpace(change.DeleteRows) ? [] : Selection.Parse(change.DeleteRows, rows.Count, $"{place}.delete_rows", "rows");
+        if (deleted.Count == rows.Count && change.AddRows is not { Count: > 0 })
+        {
+            throw new DocumentException($"{place}.delete_rows takes all rows. Use delete_blocks to remove the table.");
+        }
+
         foreach (var (address, text) in change.Cells ?? [])
         {
             var cell = Find(rows, address, place);
+            if (!string.IsNullOrWhiteSpace(text) && deleted.Find(number => cell.Ancestors().Contains(rows[number - 1])) is var gone and > 0)
+            {
+                throw Selection.Deleted($"{place}.cells: '{address}'", $"row {gone}");
+            }
+
             var known = new ReadBack(_parts, [cell]);
             editor.Removal.Remember([cell]);
             Write(cell, editor.Line(known.Prepare(text, 0)), new ParagraphRewriter(editor, known.Keepsakes));
@@ -190,16 +201,7 @@ internal sealed partial class TableChanges(WordEditor editor)
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(change.DeleteRows))
-        {
-            var numbers = Selection.Parse(change.DeleteRows, rows.Count, $"{place}.delete_rows", "rows");
-            if (numbers.Count == rows.Count && change.AddRows is not { Count: > 0 })
-            {
-                throw new DocumentException($"{place}.delete_rows takes all rows. Use delete_blocks to remove the table.");
-            }
-
-            numbers.ForEach(number => DeleteRow(rows[number - 1]));
-        }
+        deleted.ForEach(number => DeleteRow(rows[number - 1]));
     }
 
     private sealed record Cell(XElement Node, int Column, int Span, bool IsCovered);

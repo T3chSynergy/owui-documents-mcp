@@ -61,7 +61,7 @@ public sealed class FormulaTests
     [InlineData("SUM($5:$12)+SUM(D:D)", "SUM($5:$15)+SUM(D:D)")]
     [InlineData("LOG10(5)&\"D12\"", "LOG10(5)&\"D12\"")]
     public void References_follow_inserted_rows(string before, string after) =>
-        Assert.Equal(after, Formulas.InsertRows(before, "Tab", "Tab", 10, 3));
+        Assert.Equal(after, Formulas.Shift(before, "Tab", LineShift.Insert("Tab", isColumn: false, 10, 3, isRepeat: true)));
 
     [Fact]
     public void References_follow_a_copy()

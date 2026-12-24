@@ -106,6 +106,12 @@ internal sealed class CreateDocxInput
     [Description(Describe.ReplaceImages)]
     public Dictionary<string, string>? ReplaceImages { get; init; }
 
+    [Description("Change the numbers, categories, series or title of existing charts")]
+    public List<ChartChangeInput>? ChangeCharts { get; init; }
+
+    [Description("Change the text of existing SmartArt graphics, or add and remove boxes")]
+    public List<SmartArtChangeInput>? ChangeSmartart { get; init; }
+
     [Description("true marks all changes to the existing text as tracked changes, which the user accepts or rejects in Word. "
         + "false writes them directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
     public bool? TrackChanges { get; init; }
@@ -167,8 +173,15 @@ internal sealed class CreateXlsxInput
     [Description(Describe.FileName)]
     public required string Filename { get; init; }
 
-    [Description("Sheets to add, or cells to change in sheets of the template")]
+    [Description("Sheets to add, or existing sheets of the template to change. All addresses mean the template file as you read it, also when "
+        + "rows or columns are inserted or deleted in the same call")]
     public List<SheetInput>? Sheets { get; init; }
+
+    [Description("Names of sheets of the template to delete")]
+    public List<string>? DeleteSheets { get; init; }
+
+    [Description("Sheet names in their new order")]
+    public List<string>? SheetOrder { get; init; }
 
     [Description(Describe.Template)]
     public string? Template { get; init; }
@@ -196,8 +209,11 @@ internal sealed class CreatePptxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
-    [Description("Change the position, size, text or font size of existing shapes, or delete them")]
+    [Description("Change the position, size, text, font size, chart data or table cells of existing shapes, or delete them")]
     public List<ShapeChangeInput>? ChangeShapes { get; init; }
+
+    [Description("Duplicate existing slides with everything on them")]
+    public List<SlideCopyInput>? CopySlides { get; init; }
 
     [Description(Describe.ReplaceImages)]
     public Dictionary<string, string>? ReplaceImages { get; init; }

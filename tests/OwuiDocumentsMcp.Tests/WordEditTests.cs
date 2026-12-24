@@ -240,6 +240,7 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
     [InlineData("""{"change_tables": [{"block": 2, "delete_rows": "1"}]}""", "table")]
     [InlineData("""{"change_tables": [{"block": 5, "cells": {"C9": "x"}}]}""", "C9")]
     [InlineData("""{"change_tables": [{"block": 5, "add_rows": [["1", "2", "3"]]}]}""", "2")]
+    [InlineData("""{"change_tables": [{"block": 5, "cells": {"A2": "x"}, "delete_rows": "2"}]}""", "cells: 'A2' is in row 2, which this call deletes")]
     [InlineData("""{"format": [{"blocks": "2"}]}""", "format[0]")]
     [InlineData("""{"format": [{"blocks": "2", "style": "Gibt es nicht"}]}""", "Heading 1")]
     [InlineData("""{"replace_images": {"image9.png": ""}}""", "image9.png")]

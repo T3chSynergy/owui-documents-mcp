@@ -219,6 +219,7 @@ internal sealed class ParagraphReader(Package package, string part)
             ? string.Create(CultureInfo.InvariantCulture, $", {extent.Long("cx") / EmuPerCm:0.0} × {extent.Long("cy") / EmuPerCm:0.0} cm")
             : "";
         var isChart = node.Descendants(Ns.A + "graphicData").Any(data => data.Get("uri")?.Contains("drawingml/2006/chart", StringComparison.Ordinal) == true);
-        return $"[{(isChart ? "chart" : "image")}: {name}{size}{images}]";
+        var kind = isChart ? "chart" : node.Descendants(Ns.Dgm + "relIds").Any() ? "SmartArt" : "image";
+        return $"[{kind}: {name}{size}{images}]";
     }
 }
