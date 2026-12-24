@@ -18,16 +18,43 @@ internal static partial class Diagram
         ResolveColors = true,
     };
 
+    // Zeitpläne beschriftet der Zeichner nur englisch.
+    private static readonly Dictionary<string, string> Months = new()
+    {
+        ["Jan"] = "Jan",
+        ["Feb"] = "Feb",
+        ["Mar"] = "März",
+        ["Apr"] = "Apr",
+        ["May"] = "Mai",
+        ["Jun"] = "Juni",
+        ["Jul"] = "Juli",
+        ["Aug"] = "Aug",
+        ["Sep"] = "Sep",
+        ["Oct"] = "Okt",
+        ["Nov"] = "Nov",
+        ["Dec"] = "Dez",
+    };
+
+    private static readonly Dictionary<string, string> States = new()
+    {
+        ["Done"] = "Fertig",
+        ["Active"] = "Läuft",
+        ["Critical"] = "Kritisch",
+        ["Planned"] = "Geplant",
+    };
+
     /// <summary>Sprachen von Codeblöcken, die als Bild ins Dokument gehören.</summary>
     public static bool Is(string? language) => language?.Trim().ToLowerInvariant() is "mermaid" or "svg";
 
-    public static byte[] Draw(string source)
+    /// <param name="source">Mermaid oder SVG.</param>
+    /// <param name="language">Sprache des Dokuments, z. B. de-DE.</param>
+    public static byte[] Draw(string source, string language)
     {
         var text = Fence().Replace(source.ReplaceLineEndings("\n"), "$1").Trim();
-        return text.StartsWith('<') ? SvgImage.ToPng(Encoding.UTF8.GetBytes(text)) : FromMermaid(text);
+        return text.StartsWith('<') ? SvgImage.ToPng(Encoding.UTF8.GetBytes(text)) : FromMermaid(text, language.StartsWith("de", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static byte[] FromMermaid(string text)
+    private static byte[] FromMermaid(string text, bool isGerman)
     {
         string svg;
         try
@@ -37,6 +64,16 @@ internal static partial class Diagram
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             throw new DocumentException($"The Mermaid diagram cannot be drawn: {error.Message}", error);
+        }
+
+        if (isGerman && GanttHeader().IsMatch(text))
+        {
+            svg = AxisDate().Replace(svg, match =>
+            {
+                var month = Months[match.Groups[1].Value];
+                return match.Groups[2].Length == 4 ? $">{month} {match.Groups[2].Value}<" : $">{match.Groups[2].Value}. {month}<";
+            });
+            svg = Legend().Replace(svg, match => $">{States[match.Groups[1].Value]}<");
         }
 
         return SvgImage.ToPng(Encoding.UTF8.GetBytes(svg));
@@ -84,6 +121,15 @@ internal static partial class Diagram
 
         return result.ToString();
     }
+
+    [GeneratedRegex(@"^[ \t]*gantt\s*$", RegexOptions.Multiline)]
+    private static partial Regex GanttHeader();
+
+    [GeneratedRegex(">(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}|[0-9]{4})<")]
+    private static partial Regex AxisDate();
+
+    [GeneratedRegex(">(Done|Active|Critical|Planned)<")]
+    private static partial Regex Legend();
 
     [GeneratedRegex(@"^[ \t]*(graph|flowchart)(?:[ \t]+(TB|TD|BT|LR|RL))?[ \t]*(?:;|\n|$)", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex FlowchartHeader();

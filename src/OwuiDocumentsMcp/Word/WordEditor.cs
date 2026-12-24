@@ -37,6 +37,7 @@ internal sealed partial class WordEditor
         Parts = new WordParts(package ?? Package.Load(Resource.Read("blank.docx")));
         Images = images ?? new Dictionary<string, byte[]>();
         Comments = new Comments(Parts, author);
+        Language = language;
         _author = author;
         _roles = roles is null ? [] : new Dictionary<string, string>(roles, StringComparer.OrdinalIgnoreCase);
         if (IsBlank)
@@ -52,6 +53,8 @@ internal sealed partial class WordEditor
     public Comments Comments { get; }
 
     public bool IsBlank { get; }
+
+    public string Language { get; }
 
     public IReadOnlyDictionary<string, byte[]> Images { get; }
 

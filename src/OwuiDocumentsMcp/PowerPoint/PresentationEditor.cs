@@ -247,7 +247,7 @@ internal sealed partial class PresentationEditor
                     break;
                 case "diagram":
                     // Ein kleines Diagramm soll nicht die ganze Folie füllen, seine Schrift wäre sonst riesig.
-                    AddImage(slide, box, Diagram.Draw(input.Diagram!), input.Title ?? "", input.Diagram!.TrimStart().StartsWith('<') ? double.MaxValue : 2);
+                    AddImage(slide, box, Diagram.Draw(input.Diagram!, _language), input.Title ?? "", input.Diagram!.TrimStart().StartsWith('<') ? double.MaxValue : 2);
                     break;
                 default:
                     AddImage(slide, box, _images[input.Image!], input.Title ?? "");

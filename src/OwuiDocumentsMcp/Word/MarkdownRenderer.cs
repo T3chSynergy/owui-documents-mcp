@@ -98,7 +98,7 @@ internal sealed partial class MarkdownRenderer(
                 _quotes--;
                 break;
             case FencedCodeBlock diagram when Diagram.Is(diagram.Info):
-                Picture(Paragraph(), Diagram.Draw(diagram.Lines.ToString()), diagram.Arguments is { Length: > 0 } title ? title : "Diagramm");
+                Picture(Paragraph(), Diagram.Draw(diagram.Lines.ToString(), editor.Language), diagram.Arguments is { Length: > 0 } title ? title : "Diagramm");
                 break;
             case CodeBlock code:
                 Code(code.Lines.ToString().TrimEnd('\n'));
@@ -271,7 +271,7 @@ internal sealed partial class MarkdownRenderer(
         }
         else if (html.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) && html.EndsWith("</svg>", StringComparison.OrdinalIgnoreCase))
         {
-            Picture(Paragraph(), Diagram.Draw(html), "Diagramm");
+            Picture(Paragraph(), Diagram.Draw(html, editor.Language), "Diagramm");
         }
         else if (!html.StartsWith("<!--", StringComparison.Ordinal))
         {

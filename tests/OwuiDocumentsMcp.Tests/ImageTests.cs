@@ -40,15 +40,23 @@ public sealed class ImageTests(ServerFixture server) : IClassFixture<ServerFixtu
     [InlineData("gantt\n  dateFormat YYYY-MM-DD\n  section Bau\n  Fundament: a1, 2026-01-05, 7d\n  Mauern: after a1, 5d")]
     public void Mermaid_becomes_a_sharp_picture(string text)
     {
-        var info = ImageInfo.Read(Diagram.Draw(text));
+        var info = ImageInfo.Read(Diagram.Draw(text, "de-DE"));
         Assert.InRange(Math.Max(info.Width, info.Height), 2000, 3001);
         Assert.InRange(info.WidthEmu / 360_000.0, 2, 40); // Natürliche Größe in cm statt der vielen Pixel
     }
 
     [Fact]
+    public void Schedules_follow_the_language()
+    {
+        const string Plan = "gantt\n  dateFormat YYYY-MM-DD\n  section Bau\n  Fundament: done, a1, 2026-03-02, 7d";
+        Assert.NotEqual(Diagram.Draw(Plan, "en-US"), Diagram.Draw(Plan, "de-DE"));
+        Assert.Equal(Diagram.Draw(Flowchart, "en-US"), Diagram.Draw(Flowchart, "de-DE"));
+    }
+
+    [Fact]
     public void Mermaid_mistakes_name_the_place()
     {
-        var problem = Assert.Throws<DocumentException>(() => Diagram.Draw("flowchart TD\n  A[Test --> B"));
+        var problem = Assert.Throws<DocumentException>(() => Diagram.Draw("flowchart TD\n  A[Test --> B", "de-DE"));
         Assert.Contains("line 2", problem.Message, StringComparison.Ordinal);
     }
 
