@@ -110,8 +110,9 @@ internal sealed class DocumentTools(
                 var source = await TemplateAsync(token, input.Template, cancel);
                 // Auch mehrzeilige Werte für Platzhalter dürfen Markdown mit Bildern sein.
                 var texts = (input.Values?.Values.OfType<string>().Where(text => text.Contains('\n', StringComparison.Ordinal)) ?? [])
-                    .Concat(input.Insert?.Select(insert => insert.Content) ?? []).Append(input.Content ?? "");
-                var images = await ImagesAsync(token, texts.SelectMany(MarkdownText.ImageReferences), cancel);
+                    .Concat(input.Insert?.Select(insert => insert.Content) ?? []).Concat(input.ReplaceBlocks?.Select(replacement => replacement.Content) ?? [])
+                    .Append(input.Content ?? "");
+                var images = await ImagesAsync(token, texts.SelectMany(MarkdownText.ImageReferences).Concat(NewPictures(input.ReplaceImages)), cancel);
                 var result = await RunAsync(() => DocumentService.CreateDocx(input, source, images, _options), cancel);
                 return await StoreAsync(token, input.Filename, OfficeKind.Docx, result, cancel);
             }),
@@ -228,6 +229,10 @@ internal sealed class DocumentTools(
             throw new DocumentException($"The template {template.Name} cannot be read right now. An admin should check the server log.", error);
         }
     }
+
+    /// <summary>Die Dateien in replace_images. Text über mehrere Zeilen oder mit Klammern ist ein Diagramm.</summary>
+    private static IEnumerable<string> NewPictures(Dictionary<string, string>? replacements) =>
+        replacements?.Values.Where(value => value.Trim().Length > 0 && !Diagram.IsCode(value)) ?? [];
 
     private async Task<Dictionary<string, byte[]>> ImagesAsync(string token, IEnumerable<string> references, CancellationToken cancel)
     {

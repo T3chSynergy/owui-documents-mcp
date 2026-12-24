@@ -206,38 +206,74 @@ internal static class DocumentService
         }
     }
 
+    /// <summary>Merkt sich, was mit ganzen Blöcken geschehen soll, solange ihre Nummern noch gelten.</summary>
+    private static List<WordEditor.Arrival> Plan(CreateDocxInput input, BlockChanges changes)
+    {
+        var arrivals = (input.Insert ?? []).ConvertAll(insert => new WordEditor.Arrival(insert.AfterBlock, insert.Content));
+        foreach (var (index, replacement) in (input.ReplaceBlocks ?? []).Index())
+        {
+            changes.PlanReplacement(replacement.Blocks, replacement.Content, $"replace_blocks[{index}]");
+        }
+
+        foreach (var (index, move) in (input.MoveBlocks ?? []).Index())
+        {
+            arrivals.Add(changes.PlanMove(move.Blocks, move.AfterBlock, $"move_blocks[{index}]"));
+        }
+
+        foreach (var (index, table) in (input.ChangeTables ?? []).Index())
+        {
+            changes.PlanTable(table, $"change_tables[{index}]");
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.DeleteBlocks))
+        {
+            changes.PlanDeletion(input.DeleteBlocks);
+        }
+
+        return arrivals;
+    }
+
+    /// <summary>Das neue Bild: eine geladene Datei oder ein Diagramm. Ohne Angabe verschwindet das alte.</summary>
+    private static byte[]? Picture(string value, IReadOnlyDictionary<string, byte[]> images, string language) =>
+        string.IsNullOrWhiteSpace(value) ? null : images.GetValueOrDefault(value) ?? Diagram.Draw(value, language);
+
     public static DocumentResult CreateDocx(CreateDocxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
     {
         var hasContent = !string.IsNullOrWhiteSpace(input.Content);
-        var (inserts, comments) = (input.Insert ?? [], input.Comments ?? []);
-        if (!hasContent && inserts.Count == 0 && comments.Count == 0 && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        var comments = input.Comments ?? [];
+        var changesBlocks = input.Insert is { Count: > 0 } || input.ReplaceBlocks is { Count: > 0 } || input.MoveBlocks is { Count: > 0 }
+            || input.ChangeTables is { Count: > 0 } || input.Format is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteBlocks);
+        var changesText = changesBlocks || input.Replace is { Count: > 0 } || input.ReplaceImages is { Count: > 0 };
+        if (!hasContent && !changesText && comments.Count == 0 && input.Values is not { Count: > 0 })
         {
-            throw new DocumentException("Pass `content` as Markdown, or `insert`, `replace`, `comments` or `values` together with `template`.");
+            throw new DocumentException("Pass `content` as Markdown, or together with `template` for example `insert`, `replace_blocks`, `delete_blocks`, `replace`, `comments` or `values`.");
         }
 
         ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
-        ExpectSource(source, inserts.Count > 0, "`insert` needs a `template`, the file that is extended.");
+        ExpectSource(source, changesText, "Changes to existing text need a `template`, the file that is edited.");
         var namesPlaces = comments.Any(comment => comment.Block is not null || comment.ReplyTo is not null);
         ExpectSource(source, namesPlaces, "`block` and `reply_to` of a comment need a `template`, the file they refer to. Use `quote` for new text.");
         var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language, options.ReviewAuthor);
+        var blocks = new BlockChanges(editor);
         var values = new Values(input.Values);
         var notes = new List<string>();
         var (keeps, marker, tracks) = (true, false, false);
-        editor.Comments.Plan(comments.Select(comment => new NewComment(comment.Block, comment.Quote, comment.Text, comment.ReplyTo)));
+        editor.Comments.Plan(comments.Select(comment => new NewComment(comment.Block, comment.Quote, comment.Text, comment.ReplyTo)), editor.Blocks);
         if (source is not null)
         {
             var (tokens, controls) = editor.Parts.Fillable();
             keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
             var hadContent = editor.HasContent;
-            if (inserts.Count > 0 || namesPlaces)
+            if (changesBlocks || namesPlaces)
             {
                 if (input.KeepTemplateContent == false)
                 {
-                    throw new DocumentException("`insert` and `comments` build on the existing text, so they do not go with keep_template_content=false.");
+                    throw new DocumentException("Changes to blocks and comments build on the existing text, so they do not go with keep_template_content=false.");
                 }
 
                 keeps = true;
-                editor.Reserve(inserts.Select(insert => (insert.AfterBlock, insert.Content)));
+                editor.RememberTables();
+                editor.Reserve(Plan(input, blocks));
             }
 
             if (!keeps && (hasContent || input.KeepTemplateContent == false))
@@ -261,7 +297,7 @@ internal static class DocumentService
             }
 
             editor.Fill(values, marker ? "content" : null);
-            var changes = keeps && (inserts.Count > 0 || input.Replace is { Count: > 0 } || (hasContent && !marker));
+            var changes = keeps && (changesText || (hasContent && !marker));
             tracks = changes && (input.TrackChanges ?? Revisions.AreSwitchedOn(editor.Parts));
             if (tracks)
             {
@@ -281,21 +317,40 @@ internal static class DocumentService
             notes.Add("track_changes had no effect, because no existing text was changed or extended.");
         }
 
-        editor.Comments.Attach(isLast: false);
+        editor.Comments.Attach(isLast: false, blocks, tracks);
 
-        var replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+        var replaced = input.Replace is null ? [] : editor.Replace(input.Replace, blocks.Doomed.ToHashSet());
+        foreach (var (name, value) in input.ReplaceImages ?? [])
+        {
+            new PictureChanges(editor).Replace(name, Picture(value, images, options.Language));
+        }
+
+        blocks.Apply();
         if (hasContent && !marker)
         {
             editor.Append(input.Content!, wholeDocument: source is null || !keeps);
         }
 
         editor.Insert();
-        editor.Comments.Attach(isLast: true);
-        if (source is not null && (hasContent || inserts.Count > 0) && editor.RefreshFields())
+        if (changesBlocks)
+        {
+            editor.KeepTablesApart();
+        }
+
+        var formats = new FormatChanges(editor, blocks.Successors);
+        foreach (var (index, format) in (input.Format ?? []).Index())
+        {
+            formats.Apply(format, $"format[{index}]");
+        }
+
+        editor.Comments.Attach(isLast: true, blocks, tracks);
+        editor.Removal.CleanUp();
+        if (source is not null && (hasContent || changesBlocks) && editor.RefreshFields())
         {
             notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");
         }
 
+        formats.NotFound.ForEach(text => replaced.TryAdd(text, 0));
         var result = new DocumentResult(editor.Save(input.Title));
         ReportFilling(result, values, replaced);
         result.Note("notes", notes);

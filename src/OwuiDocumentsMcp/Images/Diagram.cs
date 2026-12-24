@@ -46,6 +46,10 @@ internal static partial class Diagram
     /// <summary>Sprachen von Codeblöcken, die als Bild ins Dokument gehören.</summary>
     public static bool Is(string? language) => language?.Trim().ToLowerInvariant() is "mermaid" or "svg";
 
+    /// <summary>Ob ein Text Mermaid oder SVG ist und nicht die Kennung einer Datei.</summary>
+    public static bool IsCode(string text) =>
+        text.TrimStart() is ['<' or '`', ..] || text.Trim().Contains('\n', StringComparison.Ordinal) || text.Contains("--", StringComparison.Ordinal);
+
     /// <param name="source">Mermaid oder SVG.</param>
     /// <param name="language">Sprache des Dokuments, z. B. de-DE.</param>
     public static byte[] Draw(string source, string language)

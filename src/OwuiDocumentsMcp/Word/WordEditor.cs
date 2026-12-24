@@ -25,7 +25,6 @@ internal sealed partial class WordEditor
 
     private readonly Dictionary<string, string> _roles;
     private readonly string _author;
-    private Revisions? _revisions;
     private int? _bulletList;
     private int? _numberedList;
     private int _drawings;
@@ -39,6 +38,7 @@ internal sealed partial class WordEditor
         Comments = new Comments(Parts, author);
         Language = language;
         _author = author;
+        Removal = new Removal(Parts, () => Revisions, Warnings);
         _roles = roles is null ? [] : new Dictionary<string, string>(roles, StringComparer.OrdinalIgnoreCase);
         if (IsBlank)
         {
@@ -52,11 +52,24 @@ internal sealed partial class WordEditor
 
     public Comments Comments { get; }
 
+    public Removal Removal { get; }
+
+    /// <summary>Gesetzt, wenn Änderungen als Überarbeitung markiert werden.</summary>
+    public Revisions? Revisions { get; private set; }
+
+    /// <summary>Die Blöcke mit den Nummern, die das Modell gelesen hat. Spätere Änderungen verschieben sie nicht.</summary>
+    public IReadOnlyList<WordBlock> Blocks => field ??= Parts.Blocks();
+
     public bool IsBlank { get; }
 
     public string Language { get; }
 
     public IReadOnlyDictionary<string, byte[]> Images { get; }
+
+    /// <summary>Linkziele, die im Dokument schon vorkommen: Textmarken als #name, Dateien und relative Adressen.</summary>
+    public IReadOnlySet<string> LinkTargets => field ??= Parts.Body.Descendants(W + "bookmarkStart").Select(node => $"#{node.Get(W + "name")}")
+        .Concat(Parts.Body.Descendants(W + "hyperlink").Select(node => $"#{node.Get(W + "anchor")}"))
+        .Concat(Parts.Package.Relations(Parts.Main).Where(relation => relation is { IsExternal: true, Kind: "hyperlink" }).Select(relation => relation.Target)).ToHashSet();
 
     public List<string> Warnings { get; } = [];
 
@@ -65,7 +78,7 @@ internal sealed partial class WordEditor
     public int NextDrawingId() => ++_drawings;
 
     /// <summary>Ab jetzt sind ersetzter und eingefügter Text als Überarbeitung markiert.</summary>
-    public void TrackChanges() => _revisions = new Revisions(Parts, _author);
+    public void TrackChanges() => Revisions = new Revisions(Parts, _author);
 
     // Formatvorlagen
 
@@ -236,17 +249,20 @@ internal sealed partial class WordEditor
         }
     }
 
-    public Dictionary<string, int> Replace(IReadOnlyDictionary<string, string> replacements)
+    /// <summary>Ersetzt Wortlaut im ganzen Dokument, außer in Blöcken, die ohnehin wegfallen oder neu geschrieben werden.</summary>
+    public Dictionary<string, int> Replace(IReadOnlyDictionary<string, string> replacements, IReadOnlySet<XElement> without)
     {
         var counts = replacements.Keys.ToDictionary(key => key, _ => 0);
-        foreach (var paragraph in Parts.TextRoots().SelectMany(entry => entry.Root.Descendants(W + "p")).ToList())
+        var paragraphs = Parts.TextRoots().SelectMany(entry => entry.Root.Descendants(W + "p"))
+            .Where(paragraph => without.Count == 0 || !paragraph.AncestorsAndSelf().Any(without.Contains));
+        foreach (var paragraph in paragraphs.ToList())
         {
-            if (_revisions is not null)
+            if (Revisions is not null)
             {
                 // Jede Ersetzung teilt Textabschnitte, deshalb zählt für die nächste der neue Stand.
                 foreach (var replacement in replacements)
                 {
-                    Placeholders.ReplaceLiterals(WordParts.OwnTextNodes(paragraph), [replacement], counts, _revisions.Replace);
+                    Placeholders.ReplaceLiterals(WordParts.OwnTextNodes(paragraph), [replacement], counts, Revisions.Replace);
                 }
 
                 continue;
@@ -264,8 +280,18 @@ internal sealed partial class WordEditor
 
     // Mitten im Dokument einfügen
 
-    /// <summary>Eine Stelle, an der neuer Text entsteht. Absatz und Tabelle in der Nähe zeigen, wie er aussehen soll.</summary>
-    private sealed record Place(XElement Anchor, XElement? Before, string Markdown, XElement? Sample, XElement? SampleTable);
+    /// <summary>Was an einer Stelle erscheint: neuer Text als Markdown oder Blöcke, die dorthin umziehen.</summary>
+    public sealed class Arrival(int afterBlock, string markdown = "")
+    {
+        public int AfterBlock => afterBlock;
+
+        public string Markdown => markdown;
+
+        public List<XElement> Moved { get; } = [];
+    }
+
+    /// <summary>Eine Stelle, an der Text entsteht.</summary>
+    private sealed record Place(XElement Anchor, int AfterBlock, List<Arrival> Arrivals);
 
     private readonly List<Place> _places = [];
 
@@ -273,19 +299,18 @@ internal sealed partial class WordEditor
     /// Merkt sich die Stellen für neuen Text. Das geschieht vor allen anderen Änderungen, weil die Nummern der Blöcke
     /// für das Dokument gelten, wie das Modell es gelesen hat.
     /// </summary>
-    public void Reserve(IEnumerable<(int AfterBlock, string Markdown)> texts)
+    public void Reserve(IEnumerable<Arrival> arrivals)
     {
-        var blocks = Parts.Blocks();
         // Von hinten nach vorn, damit mehrere Texte an derselben Stelle in der Reihenfolge ihrer Nummern stehen.
-        foreach (var text in texts.GroupBy(text => text.AfterBlock).OrderByDescending(group => group.Key))
+        foreach (var group in arrivals.GroupBy(arrival => arrival.AfterBlock).OrderByDescending(group => group.Key))
         {
-            if (text.Key < 0 || text.Key > blocks.Count)
+            if (group.Key < 0 || group.Key > Blocks.Count)
             {
-                throw new DocumentException($"insert: after_block must be between 0 and {blocks.Count}, as shown by read_docx.");
+                throw new DocumentException($"after_block must be between 0 and {Blocks.Count}, as shown by read_docx.");
             }
 
             var anchor = new XElement(W + "p");
-            var before = text.Key == 0 ? null : EndOf(blocks, text.Key);
+            var before = group.Key == 0 ? null : EndOf(group.Key);
             if (before is null)
             {
                 Parts.Body.AddFirst(anchor);
@@ -301,46 +326,279 @@ internal sealed partial class WordEditor
                 }
             }
 
-            var table = blocks.Where(block => block.IsTable).MinBy(block => Math.Abs(block.Number - text.Key))?.Node;
-            _places.Add(new Place(anchor, before, string.Join("\n\n", text.Select(entry => entry.Markdown)), Sample(blocks, text.Key), table));
+            RememberLook(group.Key);
+            _places.Add(new Place(anchor, group.Key, [.. group]));
         }
     }
 
-    /// <summary>Schreibt den vorgemerkten Text an seine Stellen.</summary>
+    /// <summary>Schreibt das Vorgemerkte an seine Stellen.</summary>
     public void Insert()
     {
-        foreach (var (anchor, before, markdown, sample, table) in _places)
+        foreach (var (anchor, number, arrivals) in _places)
         {
-            var style = sample is null ? null : Parts.Styles.OfParagraph(sample);
-            var layout = Copied(sample?.Element(W + "pPr"), SampleLayout);
-            var (font, tableFont) = (Font(sample), Font(table ?? sample));
-            new MarkdownRenderer(this, Parts.Main, anchor, style is { IsDefault: false } ? style : null, layout).Render(markdown, wholeDocument: false);
-            var added = Added(anchor, before);
-            foreach (var paragraph in added.SelectMany(node => node.DescendantsAndSelf(W + "p")).Where(p => Parts.Styles.HeadingLevel(p) is null))
+            var before = anchor.ElementsBeforeSelf().LastOrDefault();
+            var near = new[] { number, number + 1 }.Where(other => other >= 1 && other <= Blocks.Count).Select(other => Blocks[other - 1].Node).ToList();
+            var added = new List<XElement>();
+            foreach (var arrival in arrivals)
             {
-                Dress(paragraph, paragraph.Parent!.Name == W + "tc" ? tableFont : font);
+                anchor.AddBeforeSelf(arrival.Moved);
+                added.AddRange(arrival.Moved);
+                if (arrival.Markdown.Length > 0)
+                {
+                    added.AddRange(Render(anchor, arrival.Markdown, number, near.Where(node => Parts.ListOf(node) is not null)));
+                }
             }
 
             var isEnd = anchor.ElementsAfterSelf().All(node => node.Name == W + "sectPr");
             if (anchor.Element(W + "pPr")?.Element(W + "sectPr") is { } section && (added.LastOrDefault() ?? before) is { } last)
             {
-                isEnd = true;
                 section.Remove();
-                MarkdownRenderer.Property(last, section);
+                if (last.Name == W + "p")
+                {
+                    isEnd = true;
+                    MarkdownRenderer.Property(last, section);
+                }
+                else
+                {
+                    last.AddAfterSelf(new XElement(W + "p", new XElement(W + "pPr", section)));
+                }
             }
 
             anchor.Remove();
-            _revisions?.MarkAsNew(added, isEnd ? before : null);
+            Revisions?.MarkAsNew(added, isEnd ? before : null);
         }
 
         _places.Clear();
     }
 
-    /// <summary>Was vor dem Anker neu entstanden ist, ohne andere Stellen, die noch auf ihren Text warten.</summary>
-    private List<XElement> Added(XElement anchor, XElement? before) =>
-        [.. anchor.ElementsBeforeSelf().Reverse().TakeWhile(node => node != before).Where(node => !IsPlace(node)).Reverse()];
+    /// <summary>Setzt Markdown vor den Anker. Es sieht aus wie der Text an dieser Stelle.</summary>
+    /// <param name="anchor">Vor diesem Element entsteht der Text.</param>
+    /// <param name="markdown">Der neue Text.</param>
+    /// <param name="number">Nummer des Blocks, in dessen Nähe er steht.</param>
+    /// <param name="models">Vorhandene Absätze. Neue derselben Art, etwa Punkte derselben Liste, übernehmen ihr Format.</param>
+    public List<XElement> Render(XElement anchor, string markdown, int number, IEnumerable<XElement> models)
+    {
+        var (style, layout, font, tableFont) = _surroundings.GetValueOrDefault(number) ?? Surroundings(number);
+        var before = anchor.ElementsBeforeSelf().LastOrDefault();
+        new MarkdownRenderer(this, Parts.Main, anchor, style is { IsDefault: false } ? style : null, layout).Render(markdown, wholeDocument: false);
+        var added = Added(anchor, before);
+        var known = models.Where(node => node.Name == W + "p").ToList();
+        foreach (var paragraph in added.SelectMany(node => node.DescendantsAndSelf(W + "p")).ToList())
+        {
+            var isInTable = paragraph.Parent!.Name == W + "tc";
+            if (!isInTable && known.Count > 0 && Adopt(paragraph, known) is { } model)
+            {
+                MarkdownRenderer.DropOwnChoices(paragraph);
+                Dress(paragraph, Font(model));
+            }
+            else if (Parts.Styles.HeadingLevel(paragraph) is null)
+            {
+                Dress(paragraph, isInTable ? tableFont : font);
+            }
+        }
+
+        return added;
+    }
+
+    /// <summary>Text mit Auszeichnungen für eine Tabellenzelle.</summary>
+    public XElement Line(string text) => new MarkdownRenderer(this, Parts.Main, Parts.Body, null).Line(text);
+
+    /// <summary>Übernimmt das Format eines vorhandenen Absatzes derselben Art: Text, Überschrift oder Listenpunkt derselben Ebene.</summary>
+    private XElement? Adopt(XElement paragraph, List<XElement> models)
+    {
+        var (list, level) = (Parts.ListOf(paragraph), Parts.Styles.HeadingLevel(paragraph));
+        var model = models.Find(node => IsAlike(node, paragraph));
+        var isDeeper = false;
+        if (model is null && list is { } wanted)
+        {
+            // Ein Unterpunkt einer vorhandenen Liste. Deren Einzug je Ebene steht in der Listendefinition.
+            model = models.Find(node => Parts.ListOf(node) is { } other && other.IsOrdered == wanted.IsOrdered && node.Element(W + "pPr")?.Element(W + "numPr") is not null);
+            isDeeper = model is not null;
+        }
+
+        if (model is null || (list is null && level is null && !(IsPlain(model) && IsPlain(paragraph) && paragraph.Element(W + "pPr")?.Element(W + "shd") is null)))
+        {
+            return null;
+        }
+
+        var properties = new XElement(model.Element(W + "pPr") ?? new XElement(W + "pPr"));
+        properties.Elements().Where(node => node.Name.LocalName is "rPr" or "sectPr" or "framePr" or "pPrChange" || (isDeeper && node.Name.LocalName == "ind")).Remove();
+        if (isDeeper)
+        {
+            properties.Element(W + "numPr")!.Ensure(W + "ilvl", ["ilvl", "numId"]).Set(W + "val", list!.Value.Level);
+        }
+
+        paragraph.Element(W + "pPr")?.Remove();
+        if (properties.HasElements)
+        {
+            paragraph.AddFirst(properties);
+        }
+
+        return model;
+    }
+
+    /// <summary>Ob zwei Absätze dieselbe Aufgabe haben: Überschrift oder Listenpunkt derselben Ebene, oder beide keines von beiden.</summary>
+    public bool IsAlike(XElement one, XElement other) =>
+        Parts.Styles.HeadingLevel(one) is { } level ? level == Parts.Styles.HeadingLevel(other) : Parts.Styles.HeadingLevel(other) is null && Parts.ListOf(one) == Parts.ListOf(other);
+
+    /// <summary>Was vor dem Anker neu entstanden ist.</summary>
+    private static List<XElement> Added(XElement anchor, XElement? before) =>
+        [.. anchor.ElementsBeforeSelf().Reverse().TakeWhile(node => node != before).Reverse()];
+
+    /// <summary>Ob danach im Dokument nur noch die Seiteneinrichtung kommt.</summary>
+    public bool IsLast(XElement block) => block.ElementsAfterSelf().All(node => node.Name == W + "sectPr" || IsPlace(node));
 
     private bool IsPlace(XElement node) => _places.Exists(place => place.Anchor == node);
+
+    /// <summary>Eine Kopie für eine zweite Stelle: mit eigenen Nummern, ohne Textmarken, Kommentare und Markierungen.</summary>
+    public List<XElement> Copy(XElement node)
+    {
+        var holder = new XElement(W + "p", new XElement(node));
+        Neutralize(holder);
+        foreach (var drawing in holder.Descendants(Ns.Wp + "docPr"))
+        {
+            drawing.Set("id", NextDrawingId());
+        }
+
+        // Ältere Zeichnungen haben Namen statt Nummern. Eingebettete Objekte verweisen darauf.
+        foreach (var shape in holder.Descendants().Where(shape => shape.Name.Namespace == Ns.V && shape.Name.LocalName != "shapetype" && shape.Get("id") is not null).ToList())
+        {
+            var (id, copy) = (shape.Get("id"), $"{shape.Get("id")}_{Parts.NextMarkId()}");
+            holder.Descendants().Attributes().Where(attribute => attribute.Value == id && attribute.Name.LocalName.ToLowerInvariant() is ("id" or "shapeid")).ToList().ForEach(attribute => attribute.Value = copy);
+        }
+
+        holder.Descendants(W + "r").Where(run => run.Elements().All(child => child.Name == W + "rPr")).ToList().ForEach(run => run.Remove());
+        var copies = holder.Elements().ToList();
+        copies.ForEach(copy => copy.Remove());
+        return copies;
+    }
+
+    /// <summary>Jede Fußnote gehört zu genau einem Verweis. Eine zweite Stelle braucht deshalb eine eigene.</summary>
+    /// <summary>Entfernt, was es nur einmal geben darf oder was zu den Überarbeitungen des Originals gehört.</summary>
+    private void Neutralize(XElement holder)
+    {
+        foreach (var part in holder.Descendants().ToList())
+        {
+            var name = part.Name.LocalName;
+            if (part.Parent is null || part.Name.Namespace != W)
+            {
+                continue;
+            }
+
+            if (name is "del" or "moveFrom" or "cellIns" or "cellDel" or "cellMerge" or "commentReference" or "sectPr" or "proofErr" || name.EndsWith("Change", StringComparison.Ordinal)
+                || name.EndsWith("RangeStart", StringComparison.Ordinal) || name.EndsWith("RangeEnd", StringComparison.Ordinal)
+                || name is "bookmarkStart" or "bookmarkEnd" or "permStart" or "permEnd"
+                || (name == "tr" && Revisions.IsMarked(part, "del")))
+            {
+                part.Remove();
+            }
+            else if (name is "ins" or "moveTo")
+            {
+                part.ReplaceWith(part.Elements());
+            }
+            else if (name == "fldSimple")
+            {
+                Runs.Expand(part);
+            }
+            else if (name is "footnoteReference" or "endnoteReference")
+            {
+                CopyNote(part, name[..^9]);
+            }
+        }
+
+        holder.Descendants().Attributes().Where(attribute => attribute.Name.LocalName is "paraId" or "textId").Remove();
+    }
+
+    private void CopyNote(XElement reference, string kind)
+    {
+        var notes = Parts.Part(kind + "s");
+        if (notes?.Elements(W + kind).FirstOrDefault(node => node.Get(W + "id") == reference.Get(W + "id")) is { } note)
+        {
+            var copy = new XElement(note);
+            Neutralize(copy);
+            var id = notes.Elements(W + kind).Max(node => node.Int(W + "id")) + 1;
+            copy.Set(W + "id", id);
+            notes.Add(copy);
+            reference.Set(W + "id", id);
+        }
+    }
+
+    /// <summary>Hält Tabellen getrennt, zwischen denen Text weggefallen ist. Ohne Absatz dazwischen würden sie in Word zu einer.</summary>
+    public void KeepTablesApart()
+    {
+        XElement? table = null;
+        XElement? gap = null;
+        if (Parts.Body.Elements().All(node => node.Name == W + "sectPr"))
+        {
+            Parts.Body.AddFirst(new XElement(W + "p"));
+            return;
+        }
+
+        foreach (var block in Parts.Blocks().Select(block => block.Node))
+        {
+            if (block.Name == W + "p" && Revisions?.Vanishes(block) == true)
+            {
+                gap = block;
+                continue;
+            }
+
+            if (block.Name == W + "tbl" && block.Elements(W + "tr").Any() && block.Elements(W + "tr").All(row => Revisions.IsMarked(row, "del")))
+            {
+                continue;
+            }
+
+            if (block.Name == W + "tbl" && table is not null && table.Parent == block.Parent && !_adjacent.Contains(block))
+            {
+                if (gap is null)
+                {
+                    var space = new XElement(W + "p");
+                    block.AddBeforeSelf(space);
+                    Revisions?.MarkAsNew([space], null);
+                }
+                else
+                {
+                    Revisions!.KeepEnd(gap);
+                }
+            }
+
+            (table, gap) = (block.Name == W + "tbl" ? block : null, null);
+        }
+
+        // Word braucht am Ende des Dokuments einen Absatz.
+        if (gap is not null)
+        {
+            Revisions!.KeepEnd(gap);
+        }
+        else if (table is not null && !_adjacent.Contains(Parts.Body))
+        {
+            var end = new XElement(W + "p");
+            table.AncestorsAndSelf().First(node => node.Parent == Parts.Body).AddAfterSelf(end);
+            Revisions?.TakeOver(end, [.. Parts.Blocks().Select(block => block.Node).TakeWhile(node => node != end)]);
+        }
+    }
+
+    /// <summary>Tabellen, die schon vorher ohne Absatz auf eine andere folgten. Der Textkörper steht für das Ende des Dokuments.</summary>
+    private readonly HashSet<XElement> _adjacent = [];
+
+    /// <summary>Merkt sich vor allen Änderungen, welche Tabellen schon aneinander stoßen.</summary>
+    public void RememberTables()
+    {
+        XElement? before = null;
+        foreach (var block in Blocks)
+        {
+            if (block.IsTable && before?.Name == W + "tbl")
+            {
+                _adjacent.Add(block.Node);
+            }
+
+            before = block.Node;
+        }
+
+        if (before?.Name == W + "tbl")
+        {
+            _adjacent.Add(Parts.Body);
+        }
+    }
 
     private static readonly string[] SampleLayout = ["bidi", "spacing", "ind", "jc"];
 
@@ -368,8 +626,9 @@ internal sealed partial class WordEditor
     /// Das Element, hinter dem neuer Text stehen darf. Er gehört nicht in ein Verzeichnis, das Word neu erstellt, nicht
     /// in ein Feld über mehrere Absätze und nicht in eine Textmarke, die mit dem Block endet.
     /// </summary>
-    private XElement EndOf(List<WordBlock> blocks, int number)
+    private XElement EndOf(int number)
     {
+        var blocks = Blocks;
         static int Open(WordBlock block) =>
             block.Node.Descendants(W + "fldChar").Sum(mark => mark.Get(W + "fldCharType") switch { "begin" => 1, "end" => -1, _ => 0 });
 
@@ -400,9 +659,23 @@ internal sealed partial class WordEditor
     }
 
     /// <summary>Der nächste gewöhnliche Absatz. Er zeigt, wie der Text an dieser Stelle aussieht.</summary>
-    private XElement? Sample(List<WordBlock> blocks, int number)
+    private sealed record Look(WordStyle? Style, List<XElement> Layout, List<XElement> Font, List<XElement> TableFont);
+
+    private readonly Dictionary<int, Look> _surroundings = [];
+
+    /// <summary>Merkt sich, wie der Text an dieser Stelle aussieht, bevor andere Änderungen ihn löschen oder umformatieren.</summary>
+    public void RememberLook(int number) => _surroundings.TryAdd(number, Surroundings(number));
+
+    private Look Surroundings(int number)
     {
-        var near = blocks.Where(block => !block.IsTable && Math.Abs(block.Number - number) <= 30 && IsPlain(block.Node))
+        var sample = Sample(number);
+        var table = Blocks.Where(block => block.IsTable).MinBy(block => Math.Abs(block.Number - number))?.Node;
+        return new Look(sample is null ? null : Parts.Styles.OfParagraph(sample), Copied(sample?.Element(W + "pPr"), SampleLayout), Font(sample), Font(table ?? sample));
+    }
+
+    private XElement? Sample(int number)
+    {
+        var near = Blocks.Where(block => !block.IsTable && Math.Abs(block.Number - number) <= 30 && IsPlain(block.Node))
             .OrderBy(block => Math.Abs(block.Number - number)).ToList();
         return (near.Find(block => WordParts.PlainText(block.Node).Length >= 40) ?? near.FirstOrDefault())?.Node;
     }
@@ -470,9 +743,9 @@ internal sealed partial class WordEditor
             Parts.Body.Add(anchor);
         }
 
-        var before = anchor.ElementsBeforeSelf().LastOrDefault(node => !IsPlace(node));
+        var (previous, before) = (anchor.ElementsBeforeSelf().LastOrDefault(), anchor.ElementsBeforeSelf().LastOrDefault(node => !IsPlace(node)));
         new MarkdownRenderer(this, Parts.Main, anchor, null).Render(markdown, wholeDocument);
-        _revisions?.MarkAsNew(Added(anchor, before), before);
+        Revisions?.MarkAsNew(Added(anchor, previous), before);
         if (end is null)
         {
             anchor.Remove();

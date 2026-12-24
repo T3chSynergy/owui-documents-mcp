@@ -2,7 +2,7 @@ using System.ComponentModel;
 
 namespace OwuiDocumentsMcp.Tools;
 
-// Die Argumente der neun Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
+// Die Argumente der zehn Werkzeuge. Namen und Beschreibungen liest das Sprachmodell.
 
 internal sealed class ListTemplatesInput;
 
@@ -88,8 +88,26 @@ internal sealed class CreateDocxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
-    [Description("true marks the text from `insert`, `replace` and `content` as tracked changes, which the user accepts or rejects in Word. "
-        + "false writes it directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
+    [Description("New version of existing paragraphs or tables. Formatting, comments and unchanged words stay")]
+    public List<ReplaceBlocksInput>? ReplaceBlocks { get; init; }
+
+    [Description("Blocks to delete, such as '4' or '7-9,12', as shown by read_docx for the template file")]
+    public string? DeleteBlocks { get; init; }
+
+    [Description("Existing blocks to move to another place")]
+    public List<MoveBlocksInput>? MoveBlocks { get; init; }
+
+    [Description("Change cells, add or delete rows of existing tables")]
+    public List<TableChangeInput>? ChangeTables { get; init; }
+
+    [Description("Change the look of existing text")]
+    public List<FormatInput>? Format { get; init; }
+
+    [Description(Describe.ReplaceImages)]
+    public Dictionary<string, string>? ReplaceImages { get; init; }
+
+    [Description("true marks all changes to the existing text as tracked changes, which the user accepts or rejects in Word. "
+        + "false writes them directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
     public bool? TrackChanges { get; init; }
 
     [Description("Comments in the margin of the document, for remarks, questions and reasons")]
@@ -109,6 +127,24 @@ internal sealed class InsertInput
 
     [Description("Markdown like `content`. Heading levels as in the document, e.g. '## ' for Heading 2")]
     public required string Content { get; init; }
+}
+
+internal sealed class ReplaceBlocksInput
+{
+    [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    public required string Blocks { get; init; }
+
+    [Description("The complete new version as Markdown like `content`. Keep [image: …], [^1] and {REF …} from read_docx to keep these images, notes and fields")]
+    public required string Content { get; init; }
+}
+
+internal sealed class MoveBlocksInput
+{
+    [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    public required string Blocks { get; init; }
+
+    [Description("Number of the block they follow then. 0 for the very beginning")]
+    public required int AfterBlock { get; init; }
 }
 
 internal sealed class CommentInput
@@ -178,6 +214,9 @@ internal static class Describe
 
     public const string Values = "Values for the {{placeholders}} and content controls of the template, e.g. {'customer': {'name': 'ACME'}, "
         + "'items': [{'name': 'A', 'price': 10}]}. A list of objects repeats the table row that holds {{items.name}}";
+
+    public const string ReplaceImages = "Other pictures in place of existing ones, e.g. {'image3.png': 'file id'}. Names as shown by the read tools. "
+        + "Instead of a file id also Mermaid or SVG code. An empty text deletes the picture";
 
     public const string Replace = "Exact text to replace in the template file, e.g. {'old wording': 'new wording'}";
 }

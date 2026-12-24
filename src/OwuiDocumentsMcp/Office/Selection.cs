@@ -1,0 +1,54 @@
+using System.Globalization;
+
+namespace OwuiDocumentsMcp.Office;
+
+/// <summary>Auswahl von Folien, Blöcken oder Zeilen, wie ein Modell sie schreibt: "3", "2-5" oder "1,4-6".</summary>
+internal static class Selection
+{
+    /// <param name="wanted">Die Auswahl.</param>
+    /// <param name="total">Höchste mögliche Nummer.</param>
+    /// <param name="place">Name des Arguments für die Meldung.</param>
+    /// <param name="things">Was ausgewählt wird, z. B. "slides".</param>
+    public static List<int> Parse(string wanted, int total, string place, string things)
+    {
+        var numbers = new List<int>();
+        // Manche Modelle schreiben "[2, 3]" oder "2 – 5".
+        foreach (var part in wanted.Trim('[', ']', ' ').Replace(" ", "", StringComparison.Ordinal).Replace('–', '-').Replace(';', ',').Split(','))
+        {
+            var ends = part.Split('-');
+            if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
+            {
+                throw new DocumentException($"{place}: '{wanted}' is not a selection such as '3', '2-5' or '1,4-6'.");
+            }
+
+            var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
+            if (first < 1 || first > last || last > total)
+            {
+                throw new DocumentException($"{place}: {things} {part} do not exist. The file has {total} {things}.");
+            }
+
+            numbers.AddRange(Enumerable.Range(first, last - first + 1));
+        }
+
+        return [.. numbers.Distinct()];
+    }
+
+    /// <summary>Nummern in Kurzform, z. B. "2-5, 8".</summary>
+    public static string Show(IEnumerable<int> numbers)
+    {
+        var ranges = new List<(int First, int Last)>();
+        foreach (var number in numbers.Order())
+        {
+            if (ranges.Count > 0 && ranges[^1].Last == number - 1)
+            {
+                ranges[^1] = (ranges[^1].First, number);
+            }
+            else
+            {
+                ranges.Add((number, number));
+            }
+        }
+
+        return string.Join(", ", ranges.Select(range => range.First == range.Last ? $"{range.First}" : $"{range.First}-{range.Last}"));
+    }
+}

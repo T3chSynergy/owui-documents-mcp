@@ -319,6 +319,14 @@ internal sealed class Package
         }
     }
 
+    public void DropRelation(string part, string id)
+    {
+        if (Contains(RelationsPart(part)))
+        {
+            Tree(RelationsPart(part)).Elements().Where(node => node.Get("Id") == id).Remove();
+        }
+    }
+
     public string? MainPart() => Related("", "officeDocument").FirstOrDefault();
 
     private static string Resolve(string part, string target)

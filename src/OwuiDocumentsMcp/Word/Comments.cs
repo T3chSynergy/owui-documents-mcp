@@ -97,9 +97,8 @@ internal sealed partial class Comments(WordParts parts, string author)
     /// Merkt neue Kommentare vor. Das geschieht vor allen Änderungen, weil die Nummern der Blöcke für das Dokument gelten,
     /// wie das Modell es gelesen hat.
     /// </summary>
-    public void Plan(IEnumerable<NewComment> comments)
+    public void Plan(IEnumerable<NewComment> comments, IReadOnlyList<WordBlock> blocks)
     {
-        var blocks = parts.Blocks();
         foreach (var (index, comment) in comments.Index())
         {
             var place = $"comments[{index}]";
@@ -126,8 +125,12 @@ internal sealed partial class Comments(WordParts parts, string author)
     /// Bringt an, was schon eine Stelle hat. Der Wortlaut kann der alte sein oder erst durch die Änderungen entstehen,
     /// deshalb läuft das vor und nach ihnen. Beim letzten Mal ist eine fehlende Stelle ein Fehler.
     /// </summary>
-    public void Attach(bool isLast)
+    /// <param name="isLast">Ob dies der letzte Versuch ist.</param>
+    /// <param name="changes">Blöcke, die wegfallen oder neu geschrieben werden.</param>
+    /// <param name="isTracked">Ob alter Text als gelöscht markiert stehen bleibt.</param>
+    public void Attach(bool isLast, BlockChanges changes, bool isTracked)
     {
+        var gone = isLast || isTracked ? [] : changes.Doomed.ToHashSet();
         foreach (var entry in _open.ToList())
         {
             var (comment, block, place) = entry;
@@ -138,6 +141,17 @@ internal sealed partial class Comments(WordParts parts, string author)
                 continue;
             }
 
+            if (block is not null && !isTracked && changes.IsDeleted(block))
+            {
+                throw new DocumentException($"{place}: this block is deleted in the same call. Comment on a block next to it, or use track_changes=true, which keeps the deleted text visible.");
+            }
+
+            if (block is not null && !isLast && (isTracked ? changes.IsMoved(block) || (changes.IsReplaced(block) && string.IsNullOrWhiteSpace(comment.Quote)) : changes.IsReplaced(block)))
+            {
+                continue; // Der Kommentar gilt dem neuen Text.
+            }
+
+            block = block is null ? null : changes.Successors.GetValueOrDefault(block) ?? block;
             if (block is not null && block.Parent is null)
             {
                 throw new DocumentException($"{place}: this block is replaced by the values. Use only `quote` with words of the new text.");
@@ -151,11 +165,11 @@ internal sealed partial class Comments(WordParts parts, string author)
                 continue;
             }
 
-            var found = (block is null ? parts.Blocks().Select(other => other.Node) : [block]).SelectMany(Paragraphs)
-                .Select(paragraph => (Paragraph: paragraph, Match: Search(paragraph, comment.Quote))).Where(hit => hit.Match.Success).ToList();
+            var found = (block is null ? parts.Blocks().Select(other => other.Node).Where(node => !gone.Contains(node)) : [block]).SelectMany(Paragraphs)
+                .Select(paragraph => (Paragraph: paragraph, Match: Search(paragraph, comment.Quote).FirstOrDefault())).Where(hit => hit.Match is not null).ToList();
             if (found.Count == 1 || (found.Count > 1 && block is not null))
             {
-                Enclose(found[0].Paragraph, found[0].Match, Create(comment.Text));
+                Enclose(found[0].Paragraph, found[0].Match!, Create(comment.Text));
                 _open.Remove(entry);
             }
             else if (isLast)
@@ -174,11 +188,11 @@ internal sealed partial class Comments(WordParts parts, string author)
     /// Sucht den Wortlaut. Das Modell kennt den Text mit Markierungen wie **fett** und sieht geschützte Leerzeichen,
     /// Tabulatoren und Umbrüche nicht als solche.
     /// </summary>
-    private static Match Search(XElement paragraph, string quote)
+    public static IReadOnlyList<Match> Search(XElement paragraph, string quote)
     {
         var text = WordParts.OwnTextNodes(paragraph).TextOf();
-        var exact = Pattern(quote).Match(text);
-        return exact.Success ? exact : Pattern(Emphasis().Replace(quote, "")).Match(text);
+        var exact = Pattern(quote).Matches(text);
+        return exact.Count > 0 ? exact : Pattern(Emphasis().Replace(quote, "")).Matches(text);
     }
 
     private static Regex Pattern(string quote)
@@ -209,6 +223,14 @@ internal sealed partial class Comments(WordParts parts, string author)
     /// <summary>Kommentiert einen Wortlaut.</summary>
     private void Enclose(XElement paragraph, Match match, string id)
     {
+        var runs = Pieces(paragraph, match).Select(piece => Runs.Isolate(parts, piece.Node, piece.Start, piece.End)).ToList();
+        runs[0].AddBeforeSelf(Start(id));
+        runs[^1].AddAfterSelf(End(id), Reference(id));
+    }
+
+    /// <summary>Die Textknoten, über die sich eine Fundstelle erstreckt.</summary>
+    public static List<(XElement Node, int Start, int End)> Pieces(XElement paragraph, Match match)
+    {
         var position = 0;
         var pieces = new List<(XElement Node, int Start, int End)>();
         foreach (var node in WordParts.OwnTextNodes(paragraph))
@@ -221,9 +243,7 @@ internal sealed partial class Comments(WordParts parts, string author)
             }
         }
 
-        var runs = pieces.Select(piece => Runs.Isolate(parts, piece.Node, piece.Start, piece.End)).ToList();
-        runs[0].AddBeforeSelf(Start(id));
-        runs[^1].AddAfterSelf(End(id), Reference(id));
+        return pieces;
     }
 
     private static XElement Start(string id) => new(W + "commentRangeStart", new XAttribute(W + "id", id));

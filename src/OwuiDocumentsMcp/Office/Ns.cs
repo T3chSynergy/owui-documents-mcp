@@ -19,6 +19,8 @@ internal static class Ns
     /// <summary>Formeln in Word (OMML).</summary>
     public static readonly XNamespace M = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 
+    /// <summary>Zeichnungen und eingebettete Objekte in älteren Dokumenten.</summary>
+    public static readonly XNamespace V = "urn:schemas-microsoft-com:vml";
     public static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     public static readonly XNamespace Wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
     public static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

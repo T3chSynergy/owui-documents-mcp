@@ -13,6 +13,59 @@ internal sealed class ChoicesAttribute(params string[] values) : Attribute
     public string[] Values { get; } = values;
 }
 
+internal sealed class FormatInput
+{
+    [Description("Blocks to format, such as '4' or '7-9', as shown by read_docx for the template file")]
+    public string? Blocks { get; init; }
+
+    [Description("Format only these words, within `blocks` or in the whole document")]
+    public string? Text { get; init; }
+
+    [Description("Name of a style of the document, e.g. 'Heading 2'. Prefer it to single formats")]
+    public string? Style { get; init; }
+
+    public bool? Bold { get; init; }
+
+    public bool? Italic { get; init; }
+
+    public bool? Underline { get; init; }
+
+    public bool? Strikethrough { get; init; }
+
+    [Description("Hex such as 'C00000', or a name such as red")]
+    public string? Color { get; init; }
+
+    [Description("Marker color behind the text")]
+    [Choices("none", "yellow", "green", "cyan", "magenta", "blue", "red", "darkBlue", "darkCyan", "darkGreen", "darkMagenta", "darkRed", "darkYellow", "darkGray", "lightGray", "black")]
+    public string? Highlight { get; init; }
+
+    public string? Font { get; init; }
+
+    [Description("In points")]
+    public double? FontSize { get; init; }
+
+    [Choices("left", "center", "right", "justify")]
+    public string? Align { get; init; }
+}
+
+internal sealed class TableChangeInput
+{
+    [Description("Number of the table block, as shown by read_docx")]
+    public required int Block { get; init; }
+
+    [Description("New text by cell, e.g. {'B3': '120 €'}. Column letter and row number, the first row is 1")]
+    public Dictionary<string, string>? Cells { get; init; }
+
+    [Description("New rows, each a list of cell values. They look like the rows around them")]
+    public List<List<object?>>? AddRows { get; init; }
+
+    [Description("Row that `add_rows` follow. The last one if left out")]
+    public int? AfterRow { get; init; }
+
+    [Description("Rows to delete, such as '4' or '6-8'")]
+    public string? DeleteRows { get; init; }
+}
+
 internal sealed class SheetChart
 {
     [Choices("column", "stacked_column", "bar", "line", "area", "pie", "doughnut", "scatter")]
