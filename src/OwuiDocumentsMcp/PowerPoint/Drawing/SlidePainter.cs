@@ -1,0 +1,582 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Xml.Linq;
+using OwuiDocumentsMcp.Images;
+using OwuiDocumentsMcp.Office;
+using SkiaSharp;
+
+namespace OwuiDocumentsMcp.PowerPoint.Drawing;
+
+/// <summary>
+/// Zeichnet Folien als Bild, damit ein Modell ihr Aussehen prüfen kann. Das ist eine Vorschau ohne PowerPoint: Aufbau,
+/// Farben, Text, Tabellen und Diagramme stimmen, Feinheiten wie Schatten, 3D und Animationen fehlen.
+/// </summary>
+internal sealed class SlidePainter : IDisposable
+{
+    private const float EmuPerPoint = 12_700;
+
+    /// <summary>Längste Seite in Pixeln. Mehr verkleinern viele Modelle wieder.</summary>
+    private const float Longest = 1600;
+
+    private const int MaxGroups = 20;
+    private const int MaxHints = 10;
+
+    /// <summary>Text darf seinen Rahmen um so viel überragen, ohne dass es auffällt, in Punkt.</summary>
+    private const float Tolerance = 6;
+
+    private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(15);
+
+    private readonly Presentation _deck;
+    private readonly FontBook _fonts = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly float _scale;
+    private readonly SKSize _size;
+    private readonly List<string> _hints = [];
+    private SKCanvas _canvas = null!;
+    private Brush _brush = null!;
+    private List<Sheet> _sheets = [];
+    private int _number;
+
+    public SlidePainter(Presentation deck)
+    {
+        _deck = deck;
+        _size = new SKSize(Math.Clamp(deck.Width / EmuPerPoint, 36, 5000), Math.Clamp(deck.Height / EmuPerPoint, 36, 5000));
+        _scale = Longest / Math.Max(_size.Width, _size.Height);
+    }
+
+    /// <summary>Schriften der Präsentation, die es auf dem Server nicht gibt.</summary>
+    public IReadOnlyCollection<string> MissingFonts => _fonts.Missing;
+
+    private Package Package => _deck.Package;
+
+    /// <summary>Nummer, die auf der Folie steht. Die Zählung kann später als bei 1 beginnen.</summary>
+    private int Number => _number + _deck.Root.Int("firstSlideNum", 1) - 1;
+
+    public void Dispose() => _fonts.Dispose();
+
+    /// <summary>Das Bild einer Folie und was daran auffällt, z. B. Text, der nicht in seinen Rahmen passt.</summary>
+    public (Picture Picture, IReadOnlyList<string> Hints) Draw(int number)
+    {
+        _number = number;
+        _hints.Clear();
+        var info = new SKImageInfo((int)Math.Ceiling(_size.Width * _scale), (int)Math.Ceiling(_size.Height * _scale), SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var surface = SKSurface.Create(info) ?? throw new DocumentException("The slide cannot be drawn.");
+        _canvas = surface.Canvas;
+        _canvas.Clear(SKColors.White);
+        _canvas.Scale(_scale);
+        using (_brush = new Brush(_canvas, Package))
+        {
+            var slide = _deck.Slides[number - 1];
+            var layout = _deck.LayoutOf(slide);
+            var sheets = _sheets = Sheets(slide, layout);
+            DrawBackground(sheets);
+            // Von hinten nach vorn. Platzhalter von Master und Layout sind nur Muster und bleiben unsichtbar.
+            // showMasterSp="0" blendet alles aus, was dahinter liegt.
+            foreach (var sheet in Enumerable.Reverse(sheets.Take(sheets.FindIndex(sheet => !sheet.Root.Flag("showMasterSp", fallback: true)) is >= 0 and var last ? last + 1 : sheets.Count)))
+            {
+                foreach (var shape in Shapes(Presentation.Tree(sheet.Root)).Where(shape => sheet.Part == slide || shape.Placeholder is null))
+                {
+                    DrawShape(shape, new Frame(sheet, layout));
+                }
+            }
+
+            if (_brush.Unreadable.Count > 0)
+            {
+                Hint($"gray box instead of {string.Join(", ", _brush.Unreadable)}, this image format cannot be drawn here");
+            }
+        }
+
+        return (PictureConverter.Encode($"slide{number}", surface), [.. _hints]);
+    }
+
+    /// <summary>Folie, Layout und Master, soweit sie zu sehen sind.</summary>
+    private List<Sheet> Sheets(string slide, Layout? layout)
+    {
+        var root = Package.Tree(slide);
+        var master = layout is null ? null : Package.Tree(layout.Master);
+        var themePart = layout is null ? null : Package.Related(layout.Master, "theme").FirstOrDefault();
+        var theme = themePart is null ? null : Package.Tree(themePart);
+        var map = master?.Element(Ns.P + "clrMap");
+
+        Sheet Sheet(string part, XElement tree)
+        {
+            var other = tree.Element(Ns.P + "clrMapOvr")?.Element(Ns.A + "overrideClrMapping");
+            map = other ?? map;
+            return new Sheet(part, tree, new Theme(themePart ?? part, theme, map));
+        }
+
+        if (layout is null)
+        {
+            return [Sheet(slide, root)];
+        }
+
+        var back = new Sheet(layout.Master, master!, new Theme(themePart ?? layout.Master, theme, map));
+        var middle = Sheet(layout.Part, layout.Root);
+        var front = Sheet(slide, root);
+        return [front, middle, back];
+    }
+
+    private void DrawBackground(List<Sheet> sheets)
+    {
+        var found = sheets.Select(sheet => (Sheet: sheet, Node: sheet.Root.Element(Ns.P + "cSld")?.Element(Ns.P + "bg"))).FirstOrDefault(entry => entry.Node is not null);
+        if (found.Node is null)
+        {
+            return;
+        }
+
+        var (sheet, area) = (found.Sheet, new SKRect(0, 0, _size.Width, _size.Height));
+        using var path = Rectangle(area);
+        if (found.Node.Element(Ns.P + "bgPr") is { } own)
+        {
+            _brush.Fill(path, Brush.FillIn(own), area, sheet.Theme, sheet.Part);
+        }
+        else if (found.Node.Element(Ns.P + "bgRef") is { } reference)
+        {
+            _brush.Fill(path, sheet.Theme.Fill(reference.Int("idx")), area, sheet.Theme, sheet.Theme.Part, sheet.Theme.Color(reference));
+        }
+    }
+
+    /// <summary>Füllt eine Fläche so, als sähe man durch sie hindurch auf den Hintergrund der Folie.</summary>
+    private void FillWithBackground(SKPath path)
+    {
+        using var _ = new SKAutoCanvasRestore(_canvas);
+        _canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
+        _canvas.SetMatrix(SKMatrix.CreateScale(_scale, _scale));
+        DrawBackground(_sheets);
+    }
+
+    // Formen
+
+    /// <summary>
+    /// Formen in der Reihenfolge des Stapels. Zu neueren Arten wie Formeln oder 3D-Modellen legt PowerPoint einen
+    /// einfachen Ersatz bei, der sich zeichnen lässt.
+    /// </summary>
+    private static IEnumerable<Shape> Shapes(XElement? tree)
+    {
+        foreach (var node in tree?.Elements() ?? [])
+        {
+            if (node.Name == Ns.Mc + "AlternateContent")
+            {
+                var simple = Shapes(node.Element(Ns.Mc + "Fallback")).ToList();
+                foreach (var shape in simple.Count > 0 ? simple : Shapes(node.Element(Ns.Mc + "Choice")))
+                {
+                    yield return shape;
+                }
+            }
+            else if (node.Name.LocalName is "sp" or "pic" or "graphicFrame" or "grpSp" or "cxnSp")
+            {
+                yield return new Shape(node);
+            }
+        }
+    }
+
+    private void DrawShape(Shape shape, Frame frame)
+    {
+        if (_clock.Elapsed > MaxTime)
+        {
+            throw new DocumentException($"Drawing slide {_number} takes too long. Use read_pptx instead.");
+        }
+
+        if (shape.IsEmptyPlaceholder)
+        {
+            // Beim Bearbeiten steht dort "Titel hinzufügen", beim Vorführen nichts.
+            if (!shape.IsFurniture)
+            {
+                Hint($"the placeholder \"{shape.Name}\" is empty");
+            }
+
+            return;
+        }
+
+        var (transform, box) = (Transform(shape), Place(shape, frame));
+        if (shape.IsHidden || !IsDrawable(box))
+        {
+            return;
+        }
+
+        var turn = transform.Int("rot") / 60_000f;
+        var (flipX, flipY) = (transform.Flag("flipH"), transform.Flag("flipV"));
+        using var _ = new SKAutoCanvasRestore(_canvas);
+        _canvas.Translate(box.MidX, box.MidY);
+        _canvas.RotateDegrees(turn);
+        _canvas.Scale(flipX ? -1 : 1, flipY ? -1 : 1);
+        _canvas.Translate(-box.Width / 2, -box.Height / 2);
+        var size = new SKSize(box.Width, box.Height);
+        frame = frame with { FlipX = frame.FlipX ^ flipX, FlipY = frame.FlipY ^ flipY };
+        switch (shape.Node.Name.LocalName)
+        {
+            case "grpSp":
+                DrawGroup(shape, transform, size, frame);
+                break;
+            case "graphicFrame":
+                DrawContent(shape, size, frame);
+                break;
+            default:
+                DrawOutline(shape, size, frame);
+                break;
+        }
+    }
+
+    private static XElement? Transform(Shape shape) =>
+        shape.Format?.Element(Ns.A + "xfrm") ?? shape.Node.Element(shape.Node.Name.Namespace + "xfrm") ?? shape.Node.Element(shape.Node.Name.Namespace + "grpSpPr")?.Element(Ns.A + "xfrm");
+
+    /// <summary>Lage in Punkt, innerhalb der umgebenden Gruppe.</summary>
+    private SKRect Place(Shape shape, Frame frame)
+    {
+        var box = Box.Of(Transform(shape)) ?? _deck.Position(shape, frame.Layout);
+        var (left, top) = (((box.Left / EmuPerPoint) - frame.OriginX) * frame.ScaleX, ((box.Top / EmuPerPoint) - frame.OriginY) * frame.ScaleY);
+        return SKRect.Create(left, top, box.Width / EmuPerPoint * frame.ScaleX, box.Height / EmuPerPoint * frame.ScaleY);
+    }
+
+    private bool IsDrawable(SKRect box)
+    {
+        var limit = 100 * Math.Max(_size.Width, _size.Height);
+        return new[] { box.Left, box.Top, box.Width, box.Height }.All(value => float.IsFinite(value) && Math.Abs(value) < limit) && box.Width >= 0 && box.Height >= 0;
+    }
+
+    private void DrawGroup(Shape shape, XElement? transform, SKSize size, Frame frame)
+    {
+        if (frame.Depth > MaxGroups)
+        {
+            return;
+        }
+
+        var (origin, extent) = (transform?.Element(Ns.A + "chOff"), transform?.Element(Ns.A + "chExt"));
+        var (width, height) = (extent.Long("cx") / EmuPerPoint, extent.Long("cy") / EmuPerPoint);
+        var inner = frame with
+        {
+            OriginX = origin.Long("x") / EmuPerPoint,
+            OriginY = origin.Long("y") / EmuPerPoint,
+            ScaleX = width > 0 ? size.Width / width : 1,
+            ScaleY = height > 0 ? size.Height / height : 1,
+            Fill = Brush.FillIn(shape.Node.Element(shape.Node.Name.Namespace + "grpSpPr")) is { } fill && fill.Name.LocalName != "grpFill" ? fill : frame.Fill,
+            Depth = frame.Depth + 1,
+        };
+        foreach (var child in Shapes(shape.Node))
+        {
+            DrawShape(child, inner);
+        }
+    }
+
+    /// <summary>Form, Linie oder Bild.</summary>
+    private void DrawOutline(Shape shape, SKSize size, Frame frame)
+    {
+        var (sheet, theme) = (frame.Sheet, frame.Sheet.Theme);
+        var patterns = Patterns(shape, frame.Layout);
+        var style = shape.Node.Element(shape.Node.Name.Namespace + "style");
+        // Eigene Angaben gehen vor, dann kommt die Formatvorlage der Form und erst danach das Layout.
+        IReadOnlyList<XElement> properties = [.. patterns.Select(pattern => pattern.Format).Prepend(shape.Format).OfType<XElement>()];
+        var area = new SKRect(0, 0, size.Width, size.Height);
+
+        var outline = properties.SelectMany(node => node.Elements()).FirstOrDefault(node => node.Name.LocalName is "prstGeom" or "custGeom");
+        var geometry = new Geometry(outline, size.Width, size.Height);
+
+        var fill = Brush.FillIn(shape.Format);
+        var (part, own) = (sheet.Part, (SKColor?)null);
+        if (fill?.Name.LocalName == "grpFill")
+        {
+            fill = frame.Fill;
+        }
+        else if (fill is null && style?.Element(Ns.A + "fillRef") is { } reference)
+        {
+            (fill, part, own) = (theme.Fill(reference.Int("idx")), theme.Part, theme.Color(reference));
+        }
+
+        fill ??= properties.Select(Brush.FillIn).FirstOrDefault(node => node is not null);
+
+        DrawShadow(geometry, properties, style, fill, theme);
+        var picture = shape.Node.Element(shape.Node.Name.Namespace + "blipFill");
+        foreach (var piece in geometry.Outlines)
+        {
+            if (shape.Node.Flag("useBgFill"))
+            {
+                FillWithBackground(piece.Path);
+            }
+            else
+            {
+                _brush.Fill(piece.Path, fill, area, theme, part, own, piece.Fill);
+            }
+
+            if (picture is not null)
+            {
+                _brush.Fill(piece.Path, picture, area, theme, sheet.Part);
+            }
+        }
+
+        var lines = Lines(properties, style, theme, out var lineColor);
+        using (var line = Brush.Line(lines, theme, lineColor))
+        {
+            foreach (var piece in geometry.Outlines.Where(piece => line is not null && piece.HasLine))
+            {
+                _canvas.DrawPath(piece.Path, line!);
+                _brush.Arrows(piece.Path, lines, line!);
+            }
+        }
+
+        foreach (var piece in geometry.Outlines)
+        {
+            piece.Path.Dispose();
+        }
+
+        if (shape.Text is { } body)
+        {
+            // SmartArt gibt für den Text oft einen eigenen Bereich an.
+            var inner = Box.Of(shape.Node.Element(shape.Node.Name.Namespace + "txXfrm"));
+            var place = Box.Of(shape.Format?.Element(Ns.A + "xfrm"));
+            var space = inner is { } text && place is { } outer
+                ? SKRect.Create((text.Left - outer.Left) / EmuPerPoint, (text.Top - outer.Top) / EmuPerPoint, text.Width / EmuPerPoint, text.Height / EmuPerPoint)
+                : geometry.TextArea;
+            DrawText(shape, body, space, size, patterns, style, frame);
+        }
+    }
+
+    private static IReadOnlyList<XElement> Lines(IReadOnlyList<XElement> properties, XElement? style, Theme theme, out SKColor? own)
+    {
+        var reference = style?.Element(Ns.A + "lnRef");
+        own = theme.Color(reference);
+        var lines = properties.Select(node => node.Element(Ns.A + "ln")).ToList();
+        lines.Insert(Math.Min(1, lines.Count), reference is null ? null : theme.Line(reference.Int("idx")));
+        return [.. lines.OfType<XElement>()];
+    }
+
+    private void DrawShadow(Geometry geometry, IReadOnlyList<XElement> properties, XElement? style, XElement? fill, Theme theme)
+    {
+        var effects = properties.Select(node => node.Element(Ns.A + "effectLst")).FirstOrDefault(node => node is not null);
+        var reference = style?.Element(Ns.A + "effectRef");
+        effects ??= reference is null ? null : theme.Effects(reference.Int("idx"));
+        if (effects?.Element(Ns.A + "outerShdw") is not { } shadow || fill?.Name.LocalName is null or "noFill" || theme.Color(shadow, theme.Color(reference)) is not { } color)
+        {
+            return;
+        }
+
+        var (sin, cos) = MathF.SinCos(shadow.Int("dir") / 60_000f * MathF.PI / 180);
+        var distance = Math.Clamp(shadow.Long("dist") / EmuPerPoint, 0, 100);
+        using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Clamp(shadow.Long("blurRad") / EmuPerPoint / 2, 0.1f, 30));
+        using var paint = new SKPaint { Color = color, MaskFilter = blur, IsAntialias = true };
+        using var _ = new SKAutoCanvasRestore(_canvas);
+        _canvas.Translate(cos * distance, sin * distance);
+        foreach (var piece in geometry.Outlines.Where(piece => piece.Fill != "none"))
+        {
+            _canvas.DrawPath(piece.Path, paint);
+        }
+    }
+
+    /// <summary>Die Platzhalter in Layout und Master, von denen eine Form erbt.</summary>
+    private List<Shape> Patterns(Shape shape, Layout? layout)
+    {
+        if (shape.Placeholder is null || layout is null)
+        {
+            return [];
+        }
+
+        var middle = layout.Placeholders.FirstOrDefault(other => other.Index == shape.Index) ?? layout.Placeholders.FirstOrDefault(other => other.Type == shape.Type);
+        return [.. new[] { middle, _deck.MasterPlaceholder(middle?.Type ?? shape.Type!, layout) }.OfType<Shape>()];
+    }
+
+    // Text
+
+    private void DrawText(Shape shape, XElement body, SKRect area, SKSize size, List<Shape> patterns, XElement? style, Frame frame)
+    {
+        if (!body.Descendants(Ns.A + "t").Any(text => text.Value.Length > 0))
+        {
+            return;
+        }
+
+        var bodies = patterns.Select(pattern => pattern.Text).Prepend(body).OfType<XElement>().ToList();
+        var own = body.Element(Ns.A + "bodyPr");
+        IReadOnlyList<XElement> settings = [.. bodies.Select(node => node.Element(Ns.A + "bodyPr")).OfType<XElement>()];
+        string? Setting(string name) => settings.Select(node => node.Get(name)).FirstOrDefault(value => value is not null);
+        float Inset(string name, long fallback) => Math.Clamp((settings.FirstOrDefault(node => node.Get(name) is not null)?.Long(name) ?? fallback) / EmuPerPoint, 0, 2000);
+
+        using var _ = new SKAutoCanvasRestore(_canvas);
+        // Text steht auch in gespiegelten Formen lesbar da.
+        _canvas.Translate(size.Width / 2, size.Height / 2);
+        _canvas.Scale(frame.FlipX ? -1 : 1, frame.FlipY ? -1 : 1);
+        var turn = (frame.FlipY ? 180 : 0) + (own.Int("rot") / 60_000f) + (Setting("vert") switch { "vert" or "eaVert" or "wordArtVert" => 90, "vert270" => 270, _ => 0 });
+        _canvas.RotateDegrees(turn);
+        var isUpright = Setting("vert") is "vert" or "eaVert" or "wordArtVert" or "vert270";
+        area.Offset(-size.Width / 2, -size.Height / 2);
+        area = isUpright ? SKRect.Create(area.Top, area.Left, area.Height, area.Width) : area;
+        area = new SKRect(area.Left + Inset("lIns", 91_440), area.Top + Inset("tIns", 45_720), area.Right - Inset("rIns", 91_440), area.Bottom - Inset("bIns", 45_720));
+
+        var wraps = Setting("wrap") != "none";
+        var columns = Math.Clamp(int.TryParse(Setting("numCol"), out var count) ? count : 1, 1, 16);
+        var gap = Inset("spcCol", 0);
+        var fit = settings.SelectMany(node => node.Elements()).FirstOrDefault(node => node.Name.LocalName is "normAutofit" or "noAutofit" or "spAutoFit");
+        var lists = bodies.Select(node => node.Element(Ns.A + "lstStyle")).Concat(MasterText(shape, patterns, frame)).ToList();
+        lists.Insert(1, TextStyle.Defaults(style?.Element(Ns.A + "fontRef")));
+        var width = (area.Width - (gap * (columns - 1))) / columns;
+        var flow = new TextFlow(_fonts, body, new TextStyle(frame.Sheet.Theme, [.. lists.OfType<XElement>()], Number), wraps ? width : float.PositiveInfinity, fit?.Name.LocalName == "normAutofit" ? fit : null);
+
+        var free = area.Height - (columns > 1 ? Math.Min(flow.Height, area.Height) : flow.Height);
+        var top = area.Top + (Setting("anchor") switch { "ctr" => free / 2, "b" => free, _ => 0 });
+        if (!wraps || Setting("anchorCtr") is "1" or "true")
+        {
+            // Ohne Umbruch richtet sich der Text an seiner eigenen Breite aus.
+            area = SKRect.Create(area.MidX - (flow.Width / 2), area.Top, flow.Width, area.Height);
+        }
+
+        if (own?.Element(Ns.A + "prstTxWarp")?.Get("prst") is not (null or "textNoShape" or "textPlain"))
+        {
+            Hint($"the WordArt \"{shape.Name}\" is bent in PowerPoint, here it is drawn as plain text");
+        }
+
+        if (flow.HasRightToLeft)
+        {
+            Hint("Arabic and Hebrew letters are drawn in the wrong order here, PowerPoint shows them correctly");
+        }
+
+        flow.Draw(_canvas, new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top)), columns, gap);
+        // Ein Rahmen, der mit dem Text wächst, fällt nur auf, wenn der Text den Rand der Folie erreicht.
+        var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
+        if (flow.Height > space + Tolerance)
+        {
+            Hint($"the text of \"{shape.Name}\" needs {Cm(flow.Height)} cm height, but there is room for {Cm(space)} cm");
+        }
+    }
+
+    private void Hint(string text)
+    {
+        if (_hints.Count < MaxHints && !_hints.Contains(text))
+        {
+            _hints.Add(text);
+        }
+    }
+
+    private static string Cm(float points) => Box.Cm((long)(points * EmuPerPoint));
+
+    /// <summary>Vorgaben für Text aus Master und Präsentation.</summary>
+    private IEnumerable<XElement?> MasterText(Shape shape, List<Shape> patterns, Frame frame)
+    {
+        if (shape.Placeholder is not null && frame.Layout is { } layout)
+        {
+            var styles = Package.Tree(layout.Master).Element(Ns.P + "txStyles");
+            yield return (patterns.FirstOrDefault()?.Type ?? shape.Type) switch
+            {
+                "title" or "ctrTitle" => styles?.Element(Ns.P + "titleStyle"),
+                "dt" or "ftr" or "sldNum" => styles?.Element(Ns.P + "otherStyle"),
+                _ => styles?.Element(Ns.P + "bodyStyle"),
+            };
+        }
+
+        yield return _deck.Root.Element(Ns.P + "defaultTextStyle");
+    }
+
+    // Tabellen, Diagramme, SmartArt
+
+    private void DrawContent(Shape shape, SKSize size, Frame frame)
+    {
+        var data = shape.Node.Element(Ns.A + "graphic")?.Element(Ns.A + "graphicData");
+        if (data?.Element(Ns.A + "tbl") is { } table)
+        {
+            DrawTable(shape, table, size, frame);
+        }
+        else if (Package.Relation(frame.Sheet.Part, data?.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is { } chart && Package.Contains(chart.Target))
+        {
+            var texts = new[] { _deck.Root.Element(Ns.P + "defaultTextStyle") }.OfType<XElement>().ToList();
+            var root = Package.Tree(chart.Target);
+            var theme = Package.Related(chart.Target, "themeOverride").FirstOrDefault() is { } other
+                ? new Theme(other, Package.Tree(other), root.Element(Ns.C + "clrMapOvr"))
+                : frame.Sheet.Theme;
+            var painter = new ChartPainter(_brush, _fonts, new TextStyle(theme, texts, Number), chart.Target, Culture(frame.Sheet.Root));
+            if (!painter.Draw(root, size))
+            {
+                DrawSubstitute(size, "chart", $"the chart \"{shape.Name}\" is of a kind that cannot be drawn here");
+            }
+        }
+        else if (data?.Element(Ns.Dgm + "relIds") is not null)
+        {
+            DrawSmartArt(shape, size, frame);
+        }
+        else if (data?.Descendants(Ns.P + "pic").FirstOrDefault() is { } picture)
+        {
+            // Eingebettete Objekte bringen ein Bild ihres Inhalts mit.
+            _brush.Picture(picture.Element(Ns.P + "blipFill") ?? picture, new SKRect(0, 0, size.Width, size.Height), frame.Sheet.Theme, frame.Sheet.Part);
+        }
+        else
+        {
+            DrawSubstitute(size, "object", $"\"{shape.Name}\" cannot be drawn here");
+        }
+    }
+
+    /// <summary>PowerPoint zeigt Zahlen nach der Sprache des Rechners. Hier entscheidet die Sprache der Folie.</summary>
+    private static CultureInfo Culture(XElement root) =>
+        root.Descendants().Select(node => node.Get("lang")).FirstOrDefault(value => value is not null)?.StartsWith("de", StringComparison.OrdinalIgnoreCase) == true
+            ? CultureInfo.GetCultureInfo("de-DE")
+            : CultureInfo.InvariantCulture;
+
+    private void DrawSubstitute(SKSize size, string kind, string hint)
+    {
+        using var gray = new SKPaint { Color = new SKColor(0xD9, 0xD9, 0xD9) };
+        _canvas.DrawRect(new SKRect(0, 0, size.Width, size.Height), gray);
+        Hint($"gray box: {hint}");
+        using var text = new SKPaint { Color = SKColors.DimGray, IsAntialias = true };
+        _canvas.DrawText($"[{kind}]", size.Width / 2, size.Height / 2, SKTextAlign.Center, _fonts.Font(_fonts.Face("Arial", bold: false, italic: false), 14), text);
+    }
+
+    /// <summary>PowerPoint legt zu SmartArt die fertigen Formen ab.</summary>
+    private void DrawSmartArt(Shape shape, SKSize size, Frame frame)
+    {
+        var drawing = Package.Relations(frame.Sheet.Part).Where(relation => relation.Kind == "diagramDrawing" && Package.Contains(relation.Target)).Select(relation => relation.Target).ToList();
+        var ids = shape.Node.Descendants(Ns.Dgm + "relIds").First();
+        // Welche Zeichnung zu welchem SmartArt gehört, steht in dessen Daten.
+        var number = Package.Relation(frame.Sheet.Part, ids.Get(Ns.R + "dm")) is { } relation && Package.Contains(relation.Target)
+            ? Package.Tree(relation.Target).Descendants().FirstOrDefault(node => node.Name.LocalName == "dataModelExt")?.Get("relId")
+            : null;
+        var part = Package.Relation(frame.Sheet.Part, number) is { } known && Package.Contains(known.Target) ? known.Target : drawing.FirstOrDefault();
+        var shapes = part is null ? [] : Shapes(Package.Tree(part).Elements().FirstOrDefault(node => node.Name.LocalName == "spTree")).ToList();
+        if (part is null || shapes.Count == 0)
+        {
+            DrawSubstitute(size, "SmartArt", $"the SmartArt \"{shape.Name}\" cannot be drawn here");
+            return;
+        }
+
+        var inner = new Frame(frame.Sheet with { Part = part }, null) { Depth = frame.Depth + 1, FlipX = frame.FlipX, FlipY = frame.FlipY };
+        foreach (var child in shapes)
+        {
+            DrawShape(child, inner);
+        }
+    }
+
+    private void DrawTable(Shape shape, XElement table, SKSize size, Frame frame)
+    {
+        var styles = Package.Related(_deck.Main, "tableStyles").FirstOrDefault() is { } part ? Package.Tree(part) : null;
+        var height = new TablePainter(_brush, _fonts, frame.Sheet, styles, _deck.Root.Element(Ns.P + "defaultTextStyle"), Number).Draw(table);
+        var top = Place(shape, frame).Top;
+        if (top + height > _size.Height + Tolerance && height > size.Height + Tolerance)
+        {
+            Hint($"the table \"{shape.Name}\" needs {Cm(height)} cm height and runs over the bottom of the slide");
+        }
+    }
+
+    private static SKPath Rectangle(SKRect area)
+    {
+        using var builder = new SKPathBuilder();
+        builder.AddRect(area);
+        return builder.Detach();
+    }
+
+    /// <summary>Umgebung einer Form: ihre Seite und die umgebende Gruppe.</summary>
+    private sealed record Frame(Sheet Sheet, Layout? Layout)
+    {
+        public float OriginX { get; init; }
+
+        public float OriginY { get; init; }
+
+        public float ScaleX { get; init; } = 1;
+
+        public float ScaleY { get; init; } = 1;
+
+        public bool FlipX { get; init; }
+
+        public bool FlipY { get; init; }
+
+        /// <summary>Füllung der Gruppe, die ihre Formen übernehmen können.</summary>
+        public XElement? Fill { get; init; }
+
+        public int Depth { get; init; }
+    }
+}
+
+/// <summary>Folie, Layout oder Master mit den Farben, die dort gelten.</summary>
+internal sealed record Sheet(string Part, XElement Root, Theme Theme);

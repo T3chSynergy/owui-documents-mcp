@@ -1,1 +1,151 @@
 # owui-documents-mcp
+
+Ein MCP-Server für [Open WebUI](https://openwebui.com) ab Version 0.14.3. Er gibt dem Sprachmodell Werkzeuge, um
+Word-, Excel- und PowerPoint-Dateien (`.docx`, `.xlsx`, `.pptx`) wirklich zu lesen, neu zu erstellen und dabei
+Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem Windows Server.
+
+- **Lesen, was im Dokument steckt.** Bei Excel sieht das Modell Formeln und ihre Ergebnisse, Tabellen, Namen,
+  Diagramme, bedingte Formate, Eingaberegeln, Kommentare und Fehlerwerte. Bei Word kommen Gliederung,
+  Formatvorlagen, Listen, Tabellen, Kopf- und Fußzeilen, Felder, Fußnoten, Kommentare und nachverfolgte Änderungen
+  dazu, bei PowerPoint Layouts, Platzhalter, Tabellen, Diagrammdaten und Notizen. Bilder im Dokument, etwa
+  Bildschirmfotos, sieht sich ein Modell mit Bildverständnis selbst an.
+- **Erstellen mit echten Office-Elementen.** Es entstehen Formeln, Formatvorlagen, Listen, Inhaltsverzeichnisse und
+  bearbeitbare Diagramme statt Bildern oder nachgebautem Text. Excel-Formeln prüft und berechnet der Server, damit
+  das Modell Fehler sofort sieht und korrigieren kann.
+- **Bilder und Schaubilder einfügen.** In Word und PowerPoint kommen hochgeladene oder in Open WebUI erzeugte Bilder.
+  Ablaufdiagramme und andere Schaubilder schreibt das Modell als Mermaid oder SVG, und der Server zeichnet sie.
+- **Folien ansehen.** Der Server zeichnet Folien als Bild. Ein Modell mit Bildverständnis prüft damit, wie seine
+  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
+- **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
+- **Vorhandene Dateien bearbeiten.** In ein Word-Dokument kommt neuer Text an der gewünschten Stelle und im Aussehen
+  seiner Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und nachverfolgte Änderungen. Das
+  Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+- **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
+  in Word einzeln annimmt oder ablehnt. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
+
+## Funktionsweise
+
+```text
+Chat in Open WebUI  ──►  MCP-Server im IIS               ──►  Dateien in Open WebUI
+Modell ruft ein          prüft die Sitzung, liest oder        im Namen der Person,
+Werkzeug auf             erstellt das Dokument                die gerade chattet
+```
+
+Microsoft Office muss auf dem Server nicht installiert sein. Der Server bewahrt keine Dokumente auf: Er holt und
+speichert sie über Open WebUI, und zwar mit der Anmeldung der jeweiligen Person. Das Modell sieht deshalb genau die
+Dateien, die diese Person auch selbst öffnen darf.
+
+## Installation
+
+Das Artefakt `owui-documents-mcp` aus GitHub Actions entpacken und in einer PowerShell als Administrator:
+
+```powershell
+.\Install-OwuiDocumentsMcp.ps1 -SiteName 'Default Web Site' -OpenWebUiUrl https://openwebui.firma.local
+```
+
+Das Skript richtet den Server als Anwendung in der vorhandenen Website ein, prüft ihn und nennt die Adresse für Open
+WebUI, zum Beispiel `https://server.firma.local/owui-documents/mcp`. Schritt für Schritt, mit eigener Website, dem
+Konnektor in Open WebUI, Einstellungen, Update und Fehlersuche:
+[docs/installation-windows.md](docs/installation-windows.md).
+
+## Benutzen
+
+Danach genügen normale Bitten im Chat, zum Beispiel:
+
+- „Erkläre mir, wie in der angehängten Kalkulation der Deckungsbeitrag berechnet wird. Stimmen die Formeln?“
+- „Erstelle ein Angebot für die Müller AG über zwei Tage Beratung zu je 1.200 €. Nimm unsere Vorlage.“
+- „Ergänze im angehängten Konzept nach dem Kapitel Datensicherung einen Abschnitt zur Wiederherstellung.“
+- „Prüfe den angehängten Vertragsentwurf. Schreib Rückfragen als Kommentar und markiere deine Korrekturen.“
+- „Was zeigen die Bildschirmfotos in der angehängten Anleitung? Ergänze danach ein Ablaufdiagramm der Schritte.“
+- „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
+- „Sieh dir die Folien an. Wo ist zu viel Text, und was ist schlecht lesbar? Korrigiere das.“
+
+| Werkzeug | Aufgabe |
+| --- | --- |
+| `list_templates` | Vorlagen des Servers mit Beschreibung und benötigten Angaben |
+| `inspect_document` | Aufbau einer Datei oder Vorlage, immer der erste Schritt |
+| `read_xlsx` | Zellen mit Werten, Formeln und Ergebnissen, auf Wunsch mit Formaten |
+| `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Kommentaren und Änderungen |
+| `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten und Notizen |
+| `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
+| `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie, mit Überarbeitungen und Kommentaren |
+| `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie |
+| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie |
+
+Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
+Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
+Open WebUI muss bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
+
+## Vorlagen
+
+Jede Office-Datei im Vorlagenordner des Servers ist eine Vorlage, auch `.dotx`, `.xltx` und `.potx`. Platzhalter wie
+`{{kunde.name}}` schreibt man direkt in die Datei. Die Installation legt drei Beispiele an: ein Angebot in Excel,
+einen Geschäftsbrief in Word und ein Foliendesign in PowerPoint. Eigene Vorlagen bauen:
+[docs/vorlagen.md](docs/vorlagen.md).
+
+Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als Vorlage zu verwenden.
+
+## Grenzen
+
+- Die alten Formate `.doc`, `.xls` und `.ppt`, Dateien mit Kennwortschutz und die seltene Variante „Strict Open XML“
+  werden nicht gelesen.
+- **Formeln:** Einige Funktionen rechnet der Server nicht selbst, darunter `MAXIFS`, `MINIFS`, `PERCENTILE`,
+  `QUARTILE`, `NPV`, `IRR`, `OFFSET`, `INDIRECT` und `AGGREGATE`. Die Formeln stehen trotzdem richtig in der Datei, und
+  Excel berechnet sie beim Öffnen. Bis dahin zeigen Vorschau und Modell dort kein Ergebnis. Dasselbe gilt für `TEXT`
+  mit seltenen Zahlenformaten, für `SUBTOTAL` über ausgeblendete Zeilen und für Arbeitsmappen mit mehr als 20.000
+  Formeln oder 500.000 Zellen.
+- Excel-Formeln schreibt das Modell mit englischen Namen. Excel zeigt sie in der eigenen Sprache an. `LET` und
+  `LAMBDA` kann der Server lesen, aber nicht neu schreiben.
+- Arbeitsmappen mit mehr als 2 Millionen Zellen werden abgelehnt.
+- Ein neues Inhaltsverzeichnis in Word enthält zunächst nur die Überschriften. Wird ein Dokument ergänzt, zeigen
+  Verzeichnis und Querverweise zunächst den alten Stand. Word fragt beim Öffnen, ob es die Felder aktualisieren soll.
+- Ob Änderungen in Word markiert sind, entscheidet das Modell nach der Bitte oder es fragt nach. Ohne Angabe gilt, was im
+  Dokument unter „Änderungen nachverfolgen“ eingestellt ist. Gefüllte Platzhalter sind nie markiert.
+- Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
+  schreibt aber keine.
+- **Bilder:** Bilder in den Windows-Formaten EMF und WMF und als TIFF kann der Server dem Modell nicht zeigen. In
+  Excel-Dateien fügt er keine Bilder ein.
+- **Schaubilder:** Aus Mermaid und SVG wird ein Bild. In Word und PowerPoint lässt es sich nicht mehr in Teilen ändern.
+  Nicht jede Schreibweise von Mermaid wird erkannt, das Modell bekommt dann die fehlerhafte Zeile genannt. Einen Canvas
+  aus Open WebUI überträgt das Modell, indem es ihn als Mermaid oder SVG nachzeichnet.
+- **Folien als Bild:** Der Server zeichnet sie selbst, ohne PowerPoint. Layout, Farben, Text, Tabellen und Diagramme sind
+  nah am Original, Zeilenumbrüche können leicht abweichen. Es fehlen Animationen, 3D und die meisten Effekte. Was der
+  Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Word und Excel
+  zeigt er nicht als Bild.
+- **Vorschau in Open WebUI:** Sie zeigt Präsentationen nur vereinfacht. Farben und Ausrichtung aus dem Folienmaster,
+  Aufzählungszeichen und manche Diagramme fehlen dort, lange Überschriften sind abgeschnitten. Maßgeblich ist die
+  heruntergeladene Datei in PowerPoint.
+- Animationen und Pivot-Tabellen kann das Modell nicht neu anlegen. In bearbeiteten Dateien bleiben vorhandene
+  erhalten.
+- Eine Sitzung gilt in Open WebUI standardmäßig 15 Minuten. Dauert eine einzelne Antwort länger, schlagen weitere
+  Aufrufe fehl, bis man die nächste Nachricht sendet (siehe
+  [Fehlersuche](docs/installation-windows.md#fehlersuche)).
+
+## Sicherheit
+
+- Jeder Aufruf braucht eine gültige Sitzung. Welche Dateien sichtbar sind, entscheidet Open WebUI.
+- Der Server verbindet sich nur mit der eingestellten Adresse von Open WebUI. Bilder aus dem Web lädt er nicht, auch
+  nicht aus einem SVG. Formeln, die auf das Netz, andere Dateien oder Programme zugreifen, lehnt er ab.
+- Makros werden nie ausgeführt und nicht in neue Dateien übernommen.
+- Dokumente können versteckte Anweisungen an das Modell enthalten. Das kann der Server nicht verhindern. Ergebnisse
+  sollte man deshalb vor der Weitergabe prüfen.
+
+Sicherheitslücken bitte nicht öffentlich melden, siehe [SECURITY.md](SECURITY.md).
+
+## Entwicklung
+
+Voraussetzung ist das [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0), auch unter Linux oder macOS.
+
+```bash
+dotnet test
+dotnet format --verify-no-changes
+Documents__OpenWebUiUrl=http://localhost:3000 dotnet run --project src/OwuiDocumentsMcp
+```
+
+Der Server läuft dann unter `http://localhost:8000/mcp` und nimmt die Vorlagen aus `templates/`. Die CI installiert
+jeden Stand mit dem Installationsskript in einen IIS und prüft ihn dort mit einem echten Open WebUI.
+
+## Lizenz
+
+[MIT](LICENSE). Verwendete Bibliotheken und ihre Lizenzen: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

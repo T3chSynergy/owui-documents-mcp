@@ -1,0 +1,390 @@
+using System.Text.Json.Nodes;
+using OwuiDocumentsMcp.Excel;
+using OwuiDocumentsMcp.Images;
+using OwuiDocumentsMcp.Office;
+using OwuiDocumentsMcp.PowerPoint;
+using OwuiDocumentsMcp.PowerPoint.Drawing;
+using OwuiDocumentsMcp.Templates;
+using OwuiDocumentsMcp.Tools;
+using OwuiDocumentsMcp.Word;
+
+namespace OwuiDocumentsMcp;
+
+/// <summary>Die Datei, von der ein neues Dokument ausgeht. Template ist gesetzt, wenn sie aus dem Vorlagenordner kommt.</summary>
+internal sealed record Source(OfficeFile File, Template? Template = null);
+
+/// <summary>Eine fertige Datei mit Hinweisen für das Sprachmodell.</summary>
+internal sealed class DocumentResult(byte[] data)
+{
+    public byte[] Data => data;
+
+    public JsonObject Details { get; } = [];
+
+    public void Note(string key, IEnumerable<string> texts)
+    {
+        var list = new JsonArray([.. texts.Select(text => (JsonNode)text)]);
+        if (list.Count > 0)
+        {
+            Details[key] = list;
+        }
+    }
+}
+
+/// <summary>Was die Werkzeuge mit dem Inhalt einer Datei tun. Kennt weder Netzwerk noch MCP.</summary>
+internal static class DocumentService
+{
+    /// <summary>So viele Bilder auf einmal. Jedes kostet das Modell Platz in seinem Kontext.</summary>
+    public const int MaxImages = 6;
+
+    // Lesen
+
+    public static string Inspect(Source source, int limit)
+    {
+        var text = source.File.Kind switch
+        {
+            OfficeKind.Xlsx => new WorkbookView(WorkbookContent.Load(source.File)).Overview(),
+            OfficeKind.Docx => new WordView(source.File).Overview(),
+            _ => new PresentationView(source.File).Overview(),
+        };
+        text = source.Template is { } template ? string.Join('\n', [.. Describe(template), "", text]) : text;
+        return text.Length <= limit ? text : text[..limit] + "\n[Cut. Read the parts with the read tools.]";
+    }
+
+    public static IEnumerable<string> Describe(Template template)
+    {
+        yield return $"Template {template.Name} ({template.Kind.Extension()}){(template.Title.Length > 0 ? $": {template.Title}" : "")}";
+        if (template.Description.Length > 0)
+        {
+            yield return $"  {template.Description}";
+        }
+
+        if (template.Usage.Length > 0)
+        {
+            yield return $"  Usage: {template.Usage}";
+        }
+
+        if (template.Placeholders.Count > 0)
+        {
+            yield return "  Values to provide:";
+            foreach (var (name, meaning) in template.Placeholders)
+            {
+                yield return $"    {name}: {meaning}";
+            }
+        }
+    }
+
+    public static string ReadXlsx(OfficeFile file, ReadXlsxInput input, int limit) =>
+        new WorkbookView(WorkbookContent.Load(Expect(file, OfficeKind.Xlsx, "read"))).Read(input.Sheet, input.Range, input.ShowFormats, limit);
+
+    public static string ReadDocx(OfficeFile file, ReadDocxInput input, int limit) =>
+        new WordView(Expect(file, OfficeKind.Docx, "read")).Read(input.StartBlock, input.BlockCount, limit);
+
+    public static string ReadPptx(OfficeFile file, ReadPptxInput input, int limit) =>
+        new PresentationView(Expect(file, OfficeKind.Pptx, "read")).Read(input.Slides, limit);
+
+    /// <summary>Bilder aus einer Datei, damit das Modell sie selbst erkennt.</summary>
+    public static Reply ViewImages(OfficeFile file, ViewImagesInput input)
+    {
+        var all = Media.Parts(file.Package);
+        if (all.Count == 0)
+        {
+            throw new DocumentException($"{file.Name} contains no images.");
+        }
+
+        var wanted = input.Images is { Count: > 0 } names ? [.. names.Select(Find).Distinct()] : all;
+        var lines = new List<string>();
+        var pictures = new List<Picture>();
+        foreach (var part in wanted.Take(MaxImages))
+        {
+            var name = Path.GetFileName(part);
+            try
+            {
+                pictures.Add(PictureConverter.ForModel(name, file.Package.Read(part)));
+                lines.Add($"{pictures.Count}. {name}");
+            }
+            catch (DocumentException problem)
+            {
+                lines.Add($"- {name} cannot be shown: {problem.Message}");
+            }
+        }
+
+        if (pictures.Count > 0)
+        {
+            lines.Insert(0, $"{pictures.Count} of {all.Count} images in {file.Name} follow in this order. If you cannot see them, this model has no vision. Say so and do not guess.");
+        }
+
+        var rest = wanted.Skip(MaxImages).Select(Path.GetFileName).ToList();
+        if (rest.Count > 0)
+        {
+            lines.Add($"Not shown yet, pass the names in `images`: {string.Join(", ", rest.Take(50))}{(rest.Count > 50 ? $" and {rest.Count - 50} more" : "")}");
+        }
+
+        return new Reply(string.Join('\n', lines), pictures);
+
+        string Find(string name) =>
+            all.FirstOrDefault(part => Path.GetFileName(part).Equals(Path.GetFileName(name.Trim()), StringComparison.OrdinalIgnoreCase))
+            ?? throw new DocumentException($"{file.Name} has no image '{name}'. It has: {string.Join(", ", all.Take(50).Select(Path.GetFileName))}");
+    }
+
+    /// <summary>Folien als Bild, damit das Modell sieht, ob alles passt und gut aussieht.</summary>
+    public static Reply ViewSlides(OfficeFile file, ViewSlidesInput input)
+    {
+        var deck = new Presentation(Expect(file, OfficeKind.Pptx, "read").Package);
+        var wanted = deck.Select(input.Slides);
+        if (wanted.Count == 0)
+        {
+            throw new DocumentException($"{file.Name} has no slides.");
+        }
+
+        var lines = new List<string>();
+        var pictures = new List<Picture>();
+        using var painter = new SlidePainter(deck);
+        foreach (var number in wanted.Distinct().Take(MaxImages))
+        {
+            try
+            {
+                var (picture, hints) = painter.Draw(number);
+                pictures.Add(picture);
+                lines.Add($"Slide {number}{(hints.Count > 0 ? $": {string.Join("; ", hints)}" : "")}");
+            }
+            catch (DocumentException problem) when (pictures.Count > 0)
+            {
+                lines.Add($"Slide {number} is missing: {problem.Message}");
+                break;
+            }
+        }
+
+        lines.Insert(0, $"{pictures.Count} of {deck.Slides.Count} slides in {file.Name} follow in this order. If you cannot see them, this model has no vision. Say so and do not guess.");
+        lines.Add("This is a preview drawn without PowerPoint. Layout, colors, text, tables and charts are close to PowerPoint, effects and animations are missing.");
+        if (painter.MissingFonts.Count > 0)
+        {
+            lines.Add($"Fonts not installed on this server: {string.Join(", ", painter.MissingFonts)}. A similar font is used here, so line breaks can differ in PowerPoint.");
+        }
+
+        var rest = wanted.Distinct().Skip(MaxImages).ToList();
+        if (rest.Count > 0)
+        {
+            lines.Add($"Not shown yet: call again with slides='{(string.IsNullOrWhiteSpace(input.Slides) ? $"{rest[0]}-{rest[^1]}" : string.Join(',', rest))}'");
+        }
+
+        return new Reply(string.Join('\n', lines), pictures);
+    }
+
+    private static OfficeFile Expect(OfficeFile file, OfficeKind kind, string verb) =>
+        file.Kind == kind
+            ? file
+            : throw new DocumentException($"{file.Name} is a {file.Kind.Title()}. Use {verb}_{file.Kind.Extension()} for it.");
+
+    // Erstellen
+
+    /// <summary>
+    /// Ob der Inhalt der Ausgangsdatei bleibt. Hochgeladene Dateien werden meist bearbeitet und bleiben vollständig.
+    /// Vorlagen vom Server sind Muster: Ohne Platzhalter ist ihr Inhalt nur Beispieltext.
+    /// </summary>
+    private static bool Keeps(Source source, bool? asked, bool hasPlaceholders) =>
+        asked ?? (source.Template is null || (source.Template.KeepContent ?? hasPlaceholders));
+
+    private static Package Prepare(Source source, OfficeKind kind)
+    {
+        var package = Expect(source.File, kind, "create").Package;
+        package.RemoveMacros();
+        return package;
+    }
+
+    private static void ReportFilling(DocumentResult result, Values values, Dictionary<string, int> replaced)
+    {
+        result.Note("placeholders_without_value", values.Unfilled);
+        result.Note("values_without_placeholder", values.Unused);
+        result.Note("text_not_found", replaced.Where(entry => entry.Value == 0).Select(entry => entry.Key));
+    }
+
+    private static void ExpectSource(Source? source, bool isNeeded, string message)
+    {
+        if (source is null && isNeeded)
+        {
+            throw new DocumentException(message);
+        }
+    }
+
+    public static DocumentResult CreateDocx(CreateDocxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
+    {
+        var hasContent = !string.IsNullOrWhiteSpace(input.Content);
+        var (inserts, comments) = (input.Insert ?? [], input.Comments ?? []);
+        if (!hasContent && inserts.Count == 0 && comments.Count == 0 && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        {
+            throw new DocumentException("Pass `content` as Markdown, or `insert`, `replace`, `comments` or `values` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        ExpectSource(source, inserts.Count > 0, "`insert` needs a `template`, the file that is extended.");
+        var namesPlaces = comments.Any(comment => comment.Block is not null || comment.ReplyTo is not null);
+        ExpectSource(source, namesPlaces, "`block` and `reply_to` of a comment need a `template`, the file they refer to. Use `quote` for new text.");
+        var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language, options.ReviewAuthor);
+        var values = new Values(input.Values);
+        var notes = new List<string>();
+        var (keeps, marker, tracks) = (true, false, false);
+        editor.Comments.Plan(comments.Select(comment => new NewComment(comment.Block, comment.Quote, comment.Text, comment.ReplyTo)));
+        if (source is not null)
+        {
+            var (tokens, controls) = editor.Parts.Fillable();
+            keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
+            var hadContent = editor.HasContent;
+            if (inserts.Count > 0 || namesPlaces)
+            {
+                if (input.KeepTemplateContent == false)
+                {
+                    throw new DocumentException("`insert` and `comments` build on the existing text, so they do not go with keep_template_content=false.");
+                }
+
+                keeps = true;
+                editor.Reserve(inserts.Select(insert => (insert.AfterBlock, insert.Content)));
+            }
+
+            if (!keeps && (hasContent || input.KeepTemplateContent == false))
+            {
+                editor.Clear();
+                if (hadContent)
+                {
+                    notes.Add("The body of the template was replaced. keep_template_content=true keeps it.");
+                }
+            }
+
+            marker = hasContent && editor.HasMarker("content");
+            if (keeps && hasContent && hadContent && !marker)
+            {
+                notes.Add("The new content follows after the existing one. `insert` puts it elsewhere, keep_template_content=false replaces the existing text.");
+            }
+
+            if (marker)
+            {
+                values.Set("content", input.Content);
+            }
+
+            editor.Fill(values, marker ? "content" : null);
+            var changes = keeps && (inserts.Count > 0 || input.Replace is { Count: > 0 } || (hasContent && !marker));
+            tracks = changes && (input.TrackChanges ?? Revisions.AreSwitchedOn(editor.Parts));
+            if (tracks)
+            {
+                editor.TrackChanges();
+                notes.Add($"The changes are tracked under the name '{options.ReviewAuthor}'. The user accepts or rejects them in Word on the Review tab."
+                    + (input.TrackChanges is null ? " This is how the document is set up, track_changes=false leaves them unmarked." : "")
+                    + (input.Values is { Count: > 0 } ? " Filled placeholders are not tracked." : ""));
+            }
+            else if (changes && input.TrackChanges is null && source.Template is null)
+            {
+                notes.Add("The changes are not marked. Say so, and offer a version with track_changes=true if the user may want to review them.");
+            }
+        }
+
+        if (input.TrackChanges == true && !tracks)
+        {
+            notes.Add("track_changes had no effect, because no existing text was changed or extended.");
+        }
+
+        editor.Comments.Attach(isLast: false);
+
+        var replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+        if (hasContent && !marker)
+        {
+            editor.Append(input.Content!, wholeDocument: source is null || !keeps);
+        }
+
+        editor.Insert();
+        editor.Comments.Attach(isLast: true);
+        if (source is not null && (hasContent || inserts.Count > 0) && editor.RefreshFields())
+        {
+            notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");
+        }
+
+        var result = new DocumentResult(editor.Save(input.Title));
+        ReportFilling(result, values, replaced);
+        result.Note("notes", notes);
+        result.Note("warnings", editor.Warnings.Distinct());
+        return result;
+    }
+
+    public static DocumentResult CreateXlsx(CreateXlsxInput input, Source? source)
+    {
+        if (input.Sheets is not { Count: > 0 } && (source is null || input.Values is not { Count: > 0 }))
+        {
+            throw new DocumentException(source is null && input.Values is { Count: > 0 }
+                ? "`values` needs a `template` with {{placeholders}}. Put cell contents into `sheets`."
+                : "Pass `sheets`, or `values` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 }, "`values` needs a `template` with {{placeholders}}. Put cell contents into `sheets`.");
+        var book = new WorkbookEditor(source is null ? null : Prepare(source, OfficeKind.Xlsx));
+        var values = new Values(input.Values);
+        if (source is not null)
+        {
+            book.Fill(values);
+        }
+
+        book.Apply(input.Sheets ?? []);
+        var (errors, notes) = (new List<string>(), new List<string>());
+        if (book.FormulaCells().Any())
+        {
+            book.ForgetResults();
+            if (book.ReachesOutside())
+            {
+                notes.Add("The formulas use other files or services, so results appear once Excel opens the file.");
+            }
+            else
+            {
+                (errors, var open) = Calculator.Run(book);
+                if (open > 0)
+                {
+                    notes.Add($"{open} formulas were not calculated here. Excel calculates them when it opens the file.");
+                }
+            }
+        }
+
+        var result = new DocumentResult(book.Save());
+        ReportFilling(result, values, []);
+        result.Note("formula_errors", errors.Take(30));
+        result.Note("notes", notes);
+        result.Note("warnings", book.Warnings.Distinct().Take(20));
+        return result;
+    }
+
+    public static DocumentResult CreatePptx(CreatePptxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
+    {
+        var hasSlides = input.Slides is { Count: > 0 };
+        if (!hasSlides && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        {
+            throw new DocumentException("Pass `slides`, or `values` or `replace` together with `template`.");
+        }
+
+        ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language);
+        var values = new Values(input.Values);
+        var notes = new List<string>();
+        Dictionary<string, int> replaced = [];
+        if (source is not null)
+        {
+            var existing = editor.SlideCount;
+            if (!Keeps(source, input.KeepTemplateSlides, editor.HasPlaceholders) && (hasSlides || input.KeepTemplateSlides == false))
+            {
+                editor.Clear();
+                if (existing > 0)
+                {
+                    notes.Add($"The {existing} slides of the template were left out. keep_template_slides=true keeps them.");
+                }
+            }
+            else if (existing > 0 && hasSlides)
+            {
+                notes.Add($"The new slides follow after the {existing} existing ones. keep_template_slides=false drops those.");
+            }
+
+            editor.Fill(values);
+            replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+        }
+
+        input.Slides?.ForEach(editor.Add);
+        var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? input.Slides?[0].Title : null)));
+        ReportFilling(result, values, replaced);
+        result.Note("notes", notes);
+        result.Note("warnings", editor.Warnings.Distinct());
+        return result;
+    }
+}

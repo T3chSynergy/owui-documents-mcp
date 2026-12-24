@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>OwuiDocumentsMcp</RootNamespace>
+    <Version>0.2.0</Version>
+    <!-- Ohne Versionsanhang aus Git, damit /health nur die Version zeigt -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Der IIS startet das Programm über dotnet, eine eigene .exe braucht er nicht -->
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
+    <PackageReference Include="Mermaider" Version="0.20.2" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
+    <PackageReference Include="Svg.Skia" Version="6.0.0" />
+    <!-- Kommt mit Svg.Skia. Hier nur genannt, damit die Lizenztexte seiner C++-Teile mit ins Programm kommen. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.151.1" GeneratePathProperty="true" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <!-- Nur zum Entwickeln und Testen unter Linux. Dieselbe Version wie oben, sonst startet SkiaSharp nicht. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.151.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Die Beispielvorlagen kopiert das Installationsskript bei der ersten Installation in den Vorlagenordner. -->
+    <Content Include="..\..\templates\**" LinkBase="templates" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+    <Content Include="$(PkgSkiaSharp_NativeAssets_Win32)/THIRD-PARTY-NOTICES.txt" Link="SkiaSharp-LICENSES.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- SkiaSharp bringt über 100 MB Dateien zur Fehlersuche in seinen C++-Teilen mit. -->
+  <Target Name="RemoveNativeSymbols" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OwuiDocumentsMcp.Tests" />
+  </ItemGroup>
+
+</Project>
