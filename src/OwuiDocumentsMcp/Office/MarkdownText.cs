@@ -73,6 +73,34 @@ internal static partial class MarkdownText
     public static bool IsLinkTarget(string? url) =>
         url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme is "http" or "https" or "mailto");
 
+    /// <summary>
+    /// Zeichen, die in Markdown etwas bedeuten, standen im alten Text oft einfach so da, etwa in "datei_name". Übernimmt
+    /// der neue Text sie unverändert, bedeuten sie auch dort nichts.
+    /// </summary>
+    /// <param name="text">Der neue Text.</param>
+    /// <param name="texts">Alte Texte ohne Auszeichnung.</param>
+    public static string KeepSigns(string text, IEnumerable<string> texts)
+    {
+        var words = texts.SelectMany(old => old.Split([' ', '\t', '\n', '\u00A0', '|'], StringSplitOptions.RemoveEmptyEntries))
+            .Where(word => word.Length < 200 && SpecialSign().IsMatch(word) && (word.Any(char.IsLetterOrDigit) || word is ['<', _, ..] or "`" || word.Contains('_', StringComparison.Ordinal)))
+            .Distinct().OrderDescending(StringComparer.Ordinal).Take(3000).ToList();
+        if (words.Count > 0)
+        {
+            var known = new Regex(string.Join('|', words.Select(Regex.Escape)), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+            // Das Ziel eines Links bleibt, wie es ist.
+            text = LinkTarget().Replace(text, match => match.Groups[1].Success ? match.Value : known.Replace(match.Value, word => SpecialSign().Replace(word.Value, sign =>
+                sign.Value.EndsWith("//", StringComparison.Ordinal) ? "\\" + sign.Value : sign.Value.Length > 1 ? sign.Value[..^1] + "\\" + sign.Value[^1] : "\\" + sign.Value)));
+        }
+
+        return text;
+    }
+
+    [GeneratedRegex(@"[\\`*_\[\]<>~&]|://|\bwww\.|\bmailto:")]
+    private static partial Regex SpecialSign();
+
+    [GeneratedRegex(@"(\]\((?:<[^<>\n]*>|[^()\s]*)\))|(?:(?!\]\().)+", RegexOptions.Singleline)]
+    private static partial Regex LinkTarget();
+
     [GeneratedRegex(@"^\s*(\[\[?\s*page\s?break\s*\]?\]|\\(newpage|pagebreak)|<!--\s*page\s?break\s*-->)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex PageBreak();
 

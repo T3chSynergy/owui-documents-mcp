@@ -5,11 +5,15 @@ namespace OwuiDocumentsMcp.Office;
 /// <summary>Auswahl von Folien, Blöcken oder Zeilen, wie ein Modell sie schreibt: "3", "2-5" oder "1,4-6".</summary>
 internal static class Selection
 {
+    /// <summary>Die ausgewählten Nummern, jede nur einmal.</summary>
     /// <param name="wanted">Die Auswahl.</param>
     /// <param name="total">Höchste mögliche Nummer.</param>
     /// <param name="place">Name des Arguments für die Meldung.</param>
     /// <param name="things">Was ausgewählt wird, z. B. "slides".</param>
-    public static List<int> Parse(string wanted, int total, string place, string things)
+    public static List<int> Parse(string wanted, int total, string place, string things) => [.. All(wanted, total, place, things).Distinct()];
+
+    /// <summary>Die Nummern genau in der Reihenfolge der Auswahl.</summary>
+    public static List<int> All(string wanted, int total, string place, string things)
     {
         var numbers = new List<int>();
         // Manche Modelle schreiben "[2, 3]" oder "2 – 5".
@@ -24,13 +28,13 @@ internal static class Selection
             var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
             if (first < 1 || first > last || last > total)
             {
-                throw new DocumentException($"{place}: {things} {part} do not exist. The file has {total} {things}.");
+                throw new DocumentException($"{place}: {part} is out of range. There are {total} {things}.");
             }
 
             numbers.AddRange(Enumerable.Range(first, last - first + 1));
         }
 
-        return [.. numbers.Distinct()];
+        return numbers;
     }
 
     /// <summary>Nummern in Kurzform, z. B. "2-5, 8".</summary>

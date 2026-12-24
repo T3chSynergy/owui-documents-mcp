@@ -306,9 +306,10 @@ internal sealed partial class Removal(WordParts parts, Func<Revisions?> revision
         var kept = parts.Body.Descendants(W + "bookmarkStart").Where(mark => revisions() is not { } tracked
             || !mark.Ancestors(W + "p").Any(paragraph => tracked.Vanishes(paragraph))).Select(mark => mark.Get(W + "name")).ToHashSet();
         var places = new SortedSet<int>();
+        var entries = Entries();
         foreach (var block in parts.Blocks())
         {
-            var fields = block.Node.Descendants(W + "instrText").Where(node => !IsGone(node)).Select(node => node.Value)
+            var fields = block.Node.Descendants(W + "instrText").Where(node => !IsGone(node) && !entries.Contains(node)).Select(node => node.Value)
                 .Concat(block.Node.Descendants(W + "fldSimple").Select(node => node.Get(W + "instr") ?? ""));
             var names = fields.Select(text => Reference().Match(text)).Where(match => match.Success).Select(match => match.Groups[1].Value);
             if (names.Any(name => !kept.Contains(name) && _bookmarks.Contains(name)))
@@ -321,6 +322,41 @@ internal sealed partial class Removal(WordParts parts, Func<Revisions?> revision
         {
             warnings.Add($"Cross-references in block {string.Join(", ", places.Select(place => place.ToString(CultureInfo.InvariantCulture)))} of the new file point to deleted text. Word shows an error there once fields are updated. Reword them.");
         }
+    }
+
+    /// <summary>Felder in einem Verzeichnis. Word schreibt sie neu, sobald es das Verzeichnis aktualisiert.</summary>
+    private HashSet<XElement> Entries()
+    {
+        var found = new HashSet<XElement>();
+        var open = new Stack<bool>(); // Ob das Feld ein Verzeichnis ist oder in einem liegt.
+        foreach (var node in parts.Body.Descendants())
+        {
+            if (node.Name == W + "fldChar" && node.Get(W + "fldCharType") is { } kind and not "separate")
+            {
+                if (kind == "begin")
+                {
+                    open.Push(open.TryPeek(out var isInside) && isInside);
+                }
+                else
+                {
+                    open.TryPop(out _);
+                }
+            }
+            else if (node.Name == W + "instrText" && open.TryPeek(out var isEntry))
+            {
+                if (isEntry)
+                {
+                    found.Add(node);
+                }
+                else if (node.Value.TrimStart().StartsWith("TOC", StringComparison.OrdinalIgnoreCase))
+                {
+                    open.Pop();
+                    open.Push(true);
+                }
+            }
+        }
+
+        return found;
     }
 
     [GeneratedRegex(@"^\s*(?:REF|PAGEREF|NOTEREF)\s+""?([^\s""\\]+)", RegexOptions.IgnoreCase)]

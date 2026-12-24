@@ -93,6 +93,9 @@ internal sealed record Layout(string Part, string Master, int MasterNumber, XEle
         [.. Shape.In(Root.Element(Ns.P + "cSld")?.Element(Ns.P + "spTree")).Where(shape => shape.Placeholder is not null)];
 }
 
+/// <summary>Eintrag einer Folie in der Präsentation und der Teil der Datei, auf den er zeigt.</summary>
+internal sealed record Entry(XElement Node, string Part);
+
 /// <summary>Die Teile einer Präsentation, die Lesen und Schreiben gemeinsam brauchen.</summary>
 internal sealed class Presentation
 {
@@ -128,38 +131,18 @@ internal sealed class Presentation
     public IReadOnlyList<Layout> Layouts { get; }
 
     /// <summary>Teilenamen der Folien in ihrer Reihenfolge.</summary>
-    public IReadOnlyList<string> Slides =>
-        [.. (Root.Element(Ns.P + "sldIdLst")?.Elements() ?? []).Select(node => Target(Main, node)).OfType<string>()];
+    public IReadOnlyList<string> Slides => SlideEntries().ConvertAll(entry => entry.Part);
+
+    /// <summary>Die Folien mit ihrem Eintrag in der Präsentation.</summary>
+    public List<Entry> SlideEntries() =>
+    [
+        .. (Root.Element(Ns.P + "sldIdLst")?.Elements() ?? []).Select(node => (Node: node, Part: Target(Main, node)))
+            .Where(entry => entry.Part is not null).Select(entry => new Entry(entry.Node, entry.Part!)),
+    ];
 
     /// <summary>Nummern der Folien zu einer Auswahl wie "3", "2-5" oder "1,4-6". Ohne Auswahl sind es alle.</summary>
-    public List<int> Select(string? wanted)
-    {
-        var total = Slides.Count;
-        if (string.IsNullOrWhiteSpace(wanted))
-        {
-            return [.. Enumerable.Range(1, total)];
-        }
-
-        var numbers = new List<int>();
-        foreach (var part in wanted.Replace(" ", "", StringComparison.Ordinal).Split(','))
-        {
-            var ends = part.Split('-');
-            if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
-            {
-                throw new DocumentException($"'{wanted}' is not a slide selection such as '3' or '2-5'.");
-            }
-
-            var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
-            if (first < 1 || first > last || last > total)
-            {
-                throw new DocumentException($"Slides {part} do not exist. The presentation has {total} slides.");
-            }
-
-            numbers.AddRange(Enumerable.Range(first, last - first + 1));
-        }
-
-        return numbers;
-    }
+    public List<int> Select(string? wanted) =>
+        string.IsNullOrWhiteSpace(wanted) ? [.. Enumerable.Range(1, Slides.Count)] : Selection.Parse(wanted, Slides.Count, "slides", "slides");
 
     private string? Target(string part, XElement node) =>
         Package.Relation(part, node.Get(Ns.R + "id")) is { IsExternal: false } relation && Package.Contains(relation.Target) ? relation.Target : null;

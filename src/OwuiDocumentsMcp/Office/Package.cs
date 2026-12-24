@@ -393,6 +393,28 @@ internal sealed class Package
         }
 
         SetDate(root, "modified", now);
+        DropOutdated();
+    }
+
+    /// <summary>
+    /// Das Vorschaubild und die Liste der Überschriften zeigen den alten Inhalt, auch gelöschte Folien. Office legt beides
+    /// beim Speichern neu an.
+    /// </summary>
+    private void DropOutdated()
+    {
+        foreach (var relation in Relations("").Where(relation => relation is { IsExternal: false, Kind: "thumbnail" or "extended-properties" } && Contains(relation.Target)).ToList())
+        {
+            if (relation.Kind == "thumbnail")
+            {
+                DropRelation("", relation.Id);
+                Remove(relation.Target);
+            }
+            else
+            {
+                Tree(relation.Target).Elements().Where(node => node.Name.LocalName is "HeadingPairs" or "TitlesOfParts" or "Pages" or "Words" or "Characters"
+                    or "CharactersWithSpaces" or "Lines" or "Paragraphs" or "Slides" or "HiddenSlides" or "Notes" or "MMClips").Remove();
+            }
+        }
     }
 
     private static void SetDate(XElement root, string name, string value)

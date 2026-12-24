@@ -13,6 +13,35 @@ internal sealed class ChoicesAttribute(params string[] values) : Attribute
     public string[] Values { get; } = values;
 }
 
+internal sealed class ShapeChangeInput
+{
+    [Description("Number of the slide in the template file")]
+    public required int Slide { get; init; }
+
+    [Description("Name of the shape as shown by read_pptx, or its id if the name appears twice")]
+    public required string Shape { get; init; }
+
+    public bool? Delete { get; init; }
+
+    [Description("New distance from the left edge in cm. What is left out stays")]
+    public double? Left { get; init; }
+
+    [Description("In cm")]
+    public double? Top { get; init; }
+
+    [Description("In cm")]
+    public double? Width { get; init; }
+
+    [Description("In cm")]
+    public double? Height { get; init; }
+
+    [Description("The complete new text, one line per paragraph as in read_pptx. Formatting stays")]
+    public string? Text { get; init; }
+
+    [Description("In points, for all text of the shape")]
+    public double? FontSize { get; init; }
+}
+
 internal sealed class FormatInput
 {
     [Description("Blocks to format, such as '4' or '7-9', as shown by read_docx for the template file")]
@@ -159,6 +188,9 @@ internal sealed class SlideInput
 
     [Description("Speaker notes")]
     public string? Notes { get; init; }
+
+    [Description("Existing slide this one follows. 0 for the very beginning, the end if left out")]
+    public int? AfterSlide { get; init; }
 
     [Description("Layout name from inspect_document. Chosen automatically if left out")]
     public string? Layout { get; init; }

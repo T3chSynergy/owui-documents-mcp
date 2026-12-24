@@ -77,17 +77,7 @@ internal sealed partial class ReadBack
     /// </summary>
     private string Escape(string text)
     {
-        var words = _texts.SelectMany(old => old.Split([' ', '\t', '\n', '\u00A0', '|'], StringSplitOptions.RemoveEmptyEntries))
-            .Where(word => word.Length < 200 && SpecialSign().IsMatch(word) && (word.Any(char.IsLetterOrDigit) || word is ['<', _, ..] or "`" || word.Contains('_', StringComparison.Ordinal)))
-            .Distinct().OrderDescending(StringComparer.Ordinal).Take(3000).ToList();
-        if (words.Count > 0)
-        {
-            var known = new Regex(string.Join('|', words.Select(Regex.Escape)), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-            // Das Ziel eines Links bleibt, wie es ist.
-            text = LinkTarget().Replace(text, match => match.Groups[1].Success ? match.Value : known.Replace(match.Value, word => SpecialSign().Replace(word.Value, sign =>
-                sign.Value.EndsWith("//", StringComparison.Ordinal) ? "\\" + sign.Value : sign.Value.Length > 1 ? sign.Value[..^1] + "\\" + sign.Value[^1] : "\\" + sign.Value)));
-        }
-
+        text = MarkdownText.KeepSigns(text, _texts);
         foreach (var old in _texts.Distinct())
         {
             if (LineMark().Match(old) is { Success: true } mark)
@@ -179,12 +169,6 @@ internal sealed partial class ReadBack
     /// <summary>Was am Anfang einer Zeile eine Liste, Überschrift, Linie oder ein Zitat bedeutet.</summary>
     [GeneratedRegex(@"^\s*(\d{1,9}(?=[.)]\s)|)((?<=\d)[.)](?=\s)|[-+*](?=\s)|\#{1,6}(?=\s)|>|[-*_=]{2,}\s*$)[^\p{L}\p{N}\n]*([\p{L}\p{N}]{0,12})")]
     private static partial Regex LineMark();
-
-    [GeneratedRegex(@"[\\`*_\[\]<>~&]|://|\bwww\.|\bmailto:")]
-    private static partial Regex SpecialSign();
-
-    [GeneratedRegex(@"(\]\((?:<[^<>\n]*>|[^()\s]*)\))|(?:(?!\]\().)+", RegexOptions.Singleline)]
-    private static partial Regex LinkTarget();
 
     [GeneratedRegex(@"([\w-]+\.\w{3,4})\]$")]
     private static partial Regex ImageName();

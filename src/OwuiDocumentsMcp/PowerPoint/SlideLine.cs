@@ -21,8 +21,9 @@ internal sealed partial record SlideLine(string Text, int Level, LineKind Kind)
     public static List<SlideLine> Split(string text)
     {
         var lines = new List<SlideLine>();
-        foreach (var raw in Xml.Clean(text).Replace("\t", "  ", StringComparison.Ordinal).Split('\n').Where(line => !string.IsNullOrWhiteSpace(line)))
+        foreach (var row in Xml.Clean(text).Split('\n').Where(line => !string.IsNullOrWhiteSpace(line)))
         {
+            var raw = Indent().Replace(row, margin => margin.Value.Replace("\t", "  ", StringComparison.Ordinal));
             if (ListItem().Match(raw) is { Success: true } item)
             {
                 lines.Add(new SlideLine(item.Groups[4].Value.Trim(), Math.Min(item.Groups[1].Length / 2, 4), item.Groups[2].Success ? LineKind.Bullet : LineKind.Number));
@@ -39,6 +40,9 @@ internal sealed partial record SlideLine(string Text, int Level, LineKind Kind)
 
         return lines;
     }
+
+    [GeneratedRegex(@"^\s+")]
+    private static partial Regex Indent();
 
     [GeneratedRegex(@"^(\s*)(?:([-*•–])|(\d+)[.)])\s+(.*)$")]
     private static partial Regex ListItem();

@@ -16,12 +16,12 @@ public sealed class SlideTests(ServerFixture server) : IClassFixture<ServerFixtu
     private static readonly SKColor Accent = new(0x2F, 0x6D, 0xB5); // Akzentfarbe 1 im mitgelieferten Design
 
     /// <summary>Eine Präsentation, deren Folien aus rohem XML bestehen. Maße in cm lassen sich als {x|y|breite|höhe} schreiben.</summary>
-    private static Presentation Deck(params string[] slides)
+    internal static Presentation Deck(params string[] slides)
     {
         var editor = new PresentationEditor(null, new Dictionary<string, byte[]>());
         foreach (var _ in slides)
         {
-            editor.Add(new SlideInput { Title = "x", Content = "y" });
+            editor.Add(new SlideInput { Title = "x", Content = "y" }, editor.SlideCount + 1);
         }
 
         var deck = new Presentation(Package.Load(editor.Save("Test")));
@@ -40,7 +40,7 @@ public sealed class SlideTests(ServerFixture server) : IClassFixture<ServerFixtu
         return deck;
     }
 
-    private static string Form(string place, string look = "", string geometry = "rect", string text = "", string turn = "", string attributes = "") =>
+    internal static string Form(string place, string look = "", string geometry = "rect", string text = "", string turn = "", string attributes = "") =>
         $"""
         <p:sp {attributes}><p:nvSpPr><p:cNvPr id="9" name="Form"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr><a:xfrm {turn}>{place}</a:xfrm><a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>{look}</p:spPr>{(text.Length > 0 ? $"<p:txBody>{text}</p:txBody>" : "")}</p:sp>
@@ -111,7 +111,7 @@ public sealed class SlideTests(ServerFixture server) : IClassFixture<ServerFixtu
         Assert.Equal((1600, 900), (first.Width, first.Height));
         Assert.NotEqual(SKColors.White, first.GetPixel(5, 5)); // Hintergrund der Titelfolie aus dem Layout
 
-        Assert.Contains("Slides 9 do not exist", (await server.CallAsync("view_slides", new { file, slides = "9" })).Text, StringComparison.Ordinal);
+        Assert.Contains("9 is out of range", (await server.CallAsync("view_slides", new { file, slides = "9" })).Text, StringComparison.Ordinal);
         Assert.Contains("is a Word", (await server.CallAsync("view_slides", new { file = "geschaeftsbrief" })).Text, StringComparison.Ordinal);
         Assert.Contains("view_slides", (await server.InvokeAsync("list_templates", new { })).IsError is true ? "" : DocumentTools.Instructions, StringComparison.Ordinal);
     }

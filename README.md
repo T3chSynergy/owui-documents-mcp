@@ -17,9 +17,10 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 - **Folien ansehen.** Der Server zeichnet Folien als Bild. Ein Modell mit Bildverständnis prüft damit, wie seine
   Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
-- **Vorhandene Dateien bearbeiten.** In ein Word-Dokument kommt neuer Text an der gewünschten Stelle und im Aussehen
-  seiner Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und nachverfolgte Änderungen. Das
-  Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+- **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
+  Absätze, Tabellenzeilen und Bilder. In PowerPoint ordnet und löscht es Folien und verschiebt, beschriftet oder
+  entfernt einzelne Formen. Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare,
+  Querverweise und Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
   in Word einzeln annimmt oder ablehnt. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
 
@@ -57,8 +58,10 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Ergänze im angehängten Konzept nach dem Kapitel Datensicherung einen Abschnitt zur Wiederherstellung.“
 - „Prüfe den angehängten Vertragsentwurf. Schreib Rückfragen als Kommentar und markiere deine Korrekturen.“
 - „Was zeigen die Bildschirmfotos in der angehängten Anleitung? Ergänze danach ein Ablaufdiagramm der Schritte.“
+- „Kürze im Konzept das Kapitel Betrieb auf die Hälfte, schieb es hinter die Kosten und lösche den Anhang.“
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
 - „Sieh dir die Folien an. Wo ist zu viel Text, und was ist schlecht lesbar? Korrigiere das.“
+- „Lösche Folie 4, zieh die Zeitplanung nach vorn und tausche das alte Logo gegen das angehängte.“
 
 | Werkzeug | Aufgabe |
 | --- | --- |
@@ -69,9 +72,9 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 | `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten und Notizen |
 | `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
 | `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
-| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie, mit Überarbeitungen und Kommentaren |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen und Bilder ändern, mit Überarbeitungen und Kommentaren |
 | `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie |
-| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie |
+| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, ordnen und löschen, Formen verschieben, beschriften und löschen, Bilder tauschen |
 
 Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
 Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
@@ -102,6 +105,12 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Verzeichnis und Querverweise zunächst den alten Stand. Word fragt beim Öffnen, ob es die Felder aktualisieren soll.
 - Ob Änderungen in Word markiert sind, entscheidet das Modell nach der Bitte oder es fragt nach. Ohne Angabe gilt, was im
   Dokument unter „Änderungen nachverfolgen“ eingestellt ist. Gefüllte Platzhalter sind nie markiert.
+- Hat ein Absatz oder Wort in Word schon eine markierte Formatänderung einer anderen Person, wird eine weitere
+  Formatänderung daran nicht eigens markiert. Word kennt je Stelle nur eine.
+- **Excel bearbeiten:** Das Modell ändert Zellen und fügt Zeilen, Tabellen, Diagramme und Blätter hinzu. Zeilen, Spalten
+  oder Blätter löschen kann es nicht.
+- **PowerPoint bearbeiten:** In vorhandenen Tabellen ersetzt das Modell nur Wörter. SmartArt und die Zahlen vorhandener
+  Diagramme ändert es nicht. Folien kann es verschieben, aber nicht verdoppeln.
 - Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
   schreibt aber keine.
 - **Bilder:** Bilder in den Windows-Formaten EMF und WMF und als TIFF kann der Server dem Modell nicht zeigen. In

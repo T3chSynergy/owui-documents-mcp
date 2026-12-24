@@ -24,6 +24,14 @@ internal sealed partial class PresentationEditor
         "custShowLst", "photoAlbum", "custDataLst", "kinsoku", "defaultTextStyle", "modifyVerifier", "extLst",
     ];
 
+    private static readonly string[] ParagraphOrder =
+    [
+        "lnSpc", "spcBef", "spcAft", "buClrTx", "buClr", "buSzTx", "buSzPct", "buSzPts", "buFontTx", "buFont", "buNone", "buAutoNum", "buChar",
+        "buBlip", "tabLst", "defRPr", "extLst",
+    ];
+
+    private static readonly string[] BodyOrder = ["prstTxWarp", "noAutofit", "normAutofit", "spAutoFit", "scene3d", "sp3d", "flatTx", "extLst"];
+
     private static readonly XNamespace A = Ns.A;
     private static readonly XNamespace P = Ns.P;
 
@@ -42,6 +50,10 @@ internal sealed partial class PresentationEditor
 
     private Package Package => _deck.Package;
 
+    internal Presentation Deck => _deck;
+
+    internal string Language => _language;
+
     public int SlideCount => _deck.Slides.Count;
 
     public bool HasPlaceholders => _deck.Tokens().Count > 0;
@@ -53,18 +65,13 @@ internal sealed partial class PresentationEditor
     /// <summary>Entfernt alle Folien, behält aber Master, Layouts und Design.</summary>
     public void Clear()
     {
-        foreach (var slide in _deck.Slides)
-        {
-            Package.Unrelate(_deck.Main, slide);
-        }
-
-        // Abschnitte und zielgruppenorientierte Präsentationen zählen Folien auf, die es nicht mehr gibt.
-        _deck.Root.Elements().Where(node => node.Name.LocalName is "sldIdLst" or "custShowLst").ToList().ForEach(node => node.Remove());
-        Sections().Select(node => node.Parent!).ToList().ForEach(node => node.Remove());
-        Package.RemoveUnused();
+        _deck.Root.Descendants().Where(node => node.Name.LocalName == "sectionLst").Select(node => node.Parent!).ToList().ForEach(node => node.Remove());
+        new SlideArrangement(_deck).Apply([], []);
+        _deck.Root.Elements(P + "sldIdLst").Remove();
     }
 
-    private List<XElement> Sections() => [.. _deck.Root.Descendants().Where(node => node.Name.LocalName == "sectionLst")];
+    /// <summary>Merkt sich die vorhandenen Folien, solange ihre Nummern noch gelten.</summary>
+    public SlideArrangement Arrangement() => new(_deck);
 
     private IEnumerable<XElement> TextRoots() =>
         _deck.Slides.SelectMany(slide => new[] { slide, _deck.NotesOf(slide) }).OfType<string>().Select(Package.Tree);
@@ -194,9 +201,11 @@ internal sealed partial class PresentationEditor
 
     // Neue Folien
 
-    public void Add(SlideInput input)
+    /// <param name="input">Der Inhalt der Folie.</param>
+    /// <param name="number">Ihre Nummer in der fertigen Präsentation.</param>
+    /// <returns>Ihr Eintrag in der Präsentation, vorerst am Ende.</returns>
+    public XElement Add(SlideInput input, int number)
     {
-        var number = SlideCount + 1;
         var parts = new List<string>();
         void Part(bool isGiven, string name)
         {
@@ -225,7 +234,7 @@ internal sealed partial class PresentationEditor
         }
 
         var layout = ChooseLayout(input, parts.Count, number);
-        var slide = NewSlide(layout, number);
+        var (slide, entry) = NewSlide(layout, number);
         FillPlaceholders(slide, input.Placeholders);
         FillTitle(slide, input.Title);
         var slots = Slots(slide.Placeholders.Where(shape => !slide.Filled.Contains(shape)), layout);
@@ -261,10 +270,12 @@ internal sealed partial class PresentationEditor
         {
             AddNotes(slide, input.Notes);
         }
+
+        return entry;
     }
 
-    /// <summary>Eine Folie im Aufbau.</summary>
-    private sealed record NewSlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders)
+    /// <summary>Eine Folie, an der sich etwas ändert.</summary>
+    internal sealed record SlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders)
     {
         /// <summary>Platzhalter mit Inhalt. Die übrigen verschwinden am Ende.</summary>
         public HashSet<Shape> Filled { get; } = [];
@@ -287,7 +298,7 @@ internal sealed partial class PresentationEditor
             new XElement(P + "cSld", tree),
             new XElement(P + "clrMapOvr", new XElement(A + "masterClrMapping")));
 
-    private NewSlideState NewSlide(Layout layout, int number)
+    private (SlideState Slide, XElement Entry) NewSlide(Layout layout, int number)
     {
         var tree = new XElement(P + "spTree", TreeStart());
         var placeholders = new List<Shape>();
@@ -314,14 +325,9 @@ internal sealed partial class PresentationEditor
         // Nummern von Folien beginnen laut Schema bei 256.
         var id = list.Elements().Select(node => node.Long("id")).Append(255).Max() + 1;
         _deck.Root.Declare("r", Ns.R);
-        list.Add(new XElement(P + "sldId", new XAttribute("id", id), new XAttribute(Ns.R + "id", Package.Relate(_deck.Main, "slide", part))));
-        if (Sections().FirstOrDefault()?.Elements().LastOrDefault() is { } section)
-        {
-            var space = section.Name.Namespace;
-            section.Ensure(space + "sldIdLst", ["sldIdLst", "extLst"]).Add(new XElement(space + "sldId", new XAttribute("id", id)));
-        }
-
-        return new NewSlideState(number, part, layout, tree, placeholders);
+        var entry = new XElement(P + "sldId", new XAttribute("id", id), new XAttribute(Ns.R + "id", Package.Relate(_deck.Main, "slide", part)));
+        list.Add(entry);
+        return (new SlideState(number, part, layout, tree, placeholders), entry);
     }
 
     private static bool TakesText(Shape shape) => shape.Type is "title" or "ctrTitle" or "subTitle" or "body" or "obj";
@@ -372,7 +378,7 @@ internal sealed partial class PresentationEditor
         ];
     }
 
-    private void FillPlaceholders(NewSlideState slide, Dictionary<string, string>? texts)
+    private void FillPlaceholders(SlideState slide, Dictionary<string, string>? texts)
     {
         foreach (var (key, text) in texts ?? [])
         {
@@ -386,7 +392,7 @@ internal sealed partial class PresentationEditor
         }
     }
 
-    private void FillTitle(NewSlideState slide, string? title)
+    private void FillTitle(SlideState slide, string? title)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -404,7 +410,7 @@ internal sealed partial class PresentationEditor
         }
     }
 
-    private void FillSubtitle(NewSlideState slide, string? subtitle, List<Shape> slots, int parts)
+    private void FillSubtitle(SlideState slide, string? subtitle, List<Shape> slots, int parts)
     {
         if (string.IsNullOrWhiteSpace(subtitle))
         {
@@ -428,7 +434,7 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Verteilt die Inhalte auf die Platzhalter des Layouts oder, wenn es zu wenige hat, auf die freie Fläche.</summary>
-    private List<(Shape? Shape, Box Box)> Boxes(NewSlideState slide, List<Shape> slots, List<string> parts)
+    private List<(Shape? Shape, Box Box)> Boxes(SlideState slide, List<Shape> slots, List<string> parts)
     {
         if (slots.Count >= parts.Count)
         {
@@ -465,7 +471,7 @@ internal sealed partial class PresentationEditor
 
     // Text
 
-    private static XElement Properties(XElement paragraph)
+    internal static XElement Properties(XElement paragraph)
     {
         if (paragraph.Element(A + "pPr") is { } found)
         {
@@ -479,10 +485,10 @@ internal sealed partial class PresentationEditor
 
     private readonly record struct Look(bool Bold, bool Italic, bool Strike, string? Link);
 
-    private void Runs(NewSlideState slide, XElement paragraph, string text, int? size = null) =>
+    internal void Runs(SlideState slide, XElement paragraph, string text, int? size = null) =>
         Inline(slide, paragraph, MarkdownText.ParseLine(Xml.Clean(text)), default, size);
 
-    private void Inline(NewSlideState slide, XElement paragraph, ContainerInline? container, Look look, int? size)
+    private void Inline(SlideState slide, XElement paragraph, ContainerInline? container, Look look, int? size)
     {
         void Add(string text, Look with, bool isCode = false)
         {
@@ -545,7 +551,7 @@ internal sealed partial class PresentationEditor
         }
     }
 
-    private void Write(NewSlideState slide, Shape shape, List<SlideLine> lines)
+    internal void Write(SlideState slide, Shape shape, List<SlideLine> lines)
     {
         if (shape.Text is not { } body)
         {
@@ -565,30 +571,15 @@ internal sealed partial class PresentationEditor
             }
 
             // Textfelder kennen anders als Platzhalter keine vorbereiteten Aufzählungen.
-            var isListItem = line.Kind is LineKind.Bullet or LineKind.Number;
-            if (isBox && isListItem)
-            {
-                properties.Set("marL", 285_750 * (line.Level + 1));
-                properties.Set("indent", -285_750);
-            }
-
             if (line.Kind == LineKind.Plain && shape.Type is "obj" or "body")
             {
                 properties.Set("marL", 0);
                 properties.Set("indent", 0);
                 properties.Add(new XElement(A + "buNone"));
             }
-            else if (line.Kind == LineKind.Number)
+            else if (line.Kind == LineKind.Number || (isBox && line.Kind == LineKind.Bullet))
             {
-                properties.Add(
-                    new XElement(A + "buFont", new XAttribute("typeface", "+mj-lt")),
-                    new XElement(A + "buAutoNum", new XAttribute("type", "arabicPeriod")));
-            }
-            else if (isBox && isListItem)
-            {
-                properties.Add(
-                    new XElement(A + "buFont", new XAttribute("typeface", "Arial")),
-                    new XElement(A + "buChar", new XAttribute("char", "•")));
+                AddBullet(properties, line, needsIndent: isBox);
             }
 
             Runs(slide, paragraph, line.Text);
@@ -606,17 +597,32 @@ internal sealed partial class PresentationEditor
         }
     }
 
-    /// <summary>Verkleinert langen Text wie PowerPoint selbst, das dies erst tut, wenn jemand den Text bearbeitet.</summary>
-    private void Fit(NewSlideState slide, Shape shape, XElement body, List<SlideLine> lines)
+    /// <summary>Gibt einem Absatz ein Aufzählungszeichen oder eine Nummer.</summary>
+    internal static void AddBullet(XElement properties, SlideLine line, bool needsIndent)
     {
-        var size = FontSize(slide, shape);
-        var box = _deck.Position(shape, slide.Layout);
-        var width = Math.Max((box.Width / (double)EmuPerPoint) - 20, 50);
-        var height = Math.Max((box.Height / (double)EmuPerPoint) - 10, 20);
-        var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
-        var needed = (rows * size * 1.2) + (lines.Count * size * 0.25);
-        if (needed <= height)
+        if (needsIndent)
         {
+            properties.Set("marL", 285_750 * (line.Level + 1));
+            properties.Set("indent", -285_750);
+        }
+
+        properties.Elements().Where(node => node.Name.LocalName is "buNone" or "buFont" or "buFontTx" or "buChar" or "buAutoNum" or "buBlip").Remove();
+        var isNumber = line.Kind == LineKind.Number;
+        properties.Place(new XElement(A + "buFont", new XAttribute("typeface", isNumber ? "+mj-lt" : "Arial")), ParagraphOrder);
+        properties.Place(
+            isNumber ? new XElement(A + "buAutoNum", new XAttribute("type", "arabicPeriod")) : new XElement(A + "buChar", new XAttribute("char", "•")), ParagraphOrder);
+    }
+
+    /// <summary>Verkleinert langen Text wie PowerPoint selbst, das dies erst tut, wenn jemand den Text bearbeitet.</summary>
+    internal void Fit(SlideState slide, Shape shape, XElement body, List<SlideLine> lines)
+    {
+        var properties = body.Element(A + "bodyPr")!;
+        var box = _deck.Position(shape, slide.Layout);
+        var height = Math.Max((box.Height / (double)EmuPerPoint) - 10, 20);
+        var needed = HeightOf(slide, shape, lines);
+        if (needed <= height || properties.Element(A + "spAutoFit") is not null)
+        {
+            properties.Element(A + "normAutofit")?.RemoveAttributes();
             return;
         }
 
@@ -626,12 +632,27 @@ internal sealed partial class PresentationEditor
             Warnings.Add($"Slide {slide.Number}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
         }
 
-        body.Element(A + "bodyPr")!.Add(new XElement(A + "normAutofit", new XAttribute("fontScale", Math.Max((int)(scale * 100), 50) * 1000)));
+        properties.Elements().Where(node => node.Name.LocalName is "noAutofit" or "normAutofit").Remove();
+        properties.Place(new XElement(A + "normAutofit", new XAttribute("fontScale", Math.Max((int)(scale * 100), 50) * 1000)), BodyOrder);
     }
 
-    /// <summary>Schriftgröße der ersten Ebene laut Layout oder Master.</summary>
-    private double FontSize(NewSlideState slide, Shape shape)
+    /// <summary>Geschätzte Höhe des Textes in Punkt.</summary>
+    internal double HeightOf(SlideState slide, Shape shape, List<SlideLine> lines)
     {
+        var size = FontSize(slide, shape);
+        var width = Math.Max((_deck.Position(shape, slide.Layout).Width / (double)EmuPerPoint) - 20, 50);
+        var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
+        return (rows * size * 1.2) + (lines.Count * size * 0.25);
+    }
+
+    /// <summary>Schriftgröße im Text selbst, sonst die der ersten Ebene laut Layout oder Master.</summary>
+    private double FontSize(SlideState slide, Shape shape)
+    {
+        if (shape.Text?.Descendants(A + "r").Select(run => run.Element(A + "rPr").Int("sz")).DefaultIfEmpty().Max() is { } own and > 0)
+        {
+            return own / 100.0;
+        }
+
         IEnumerable<XElement?> sources = shape.Placeholder is null
             ? []
             : [slide.Layout.Placeholders.FirstOrDefault(other => other.Index == shape.Index)?.Text, Package.Tree(slide.Layout.Master).Descendants(P + "bodyStyle").FirstOrDefault()];
@@ -640,7 +661,7 @@ internal sealed partial class PresentationEditor
         return size > 0 ? size / 100.0 : 18;
     }
 
-    private static Shape TextBox(NewSlideState slide, Box box)
+    private static Shape TextBox(SlideState slide, Box box)
     {
         var id = slide.NextId();
         var node = new XElement(
@@ -656,7 +677,7 @@ internal sealed partial class PresentationEditor
         return new Shape(node);
     }
 
-    private static object[] Transform(Box box) =>
+    internal static object[] Transform(Box box) =>
     [
         new XElement(A + "off", new XAttribute("x", box.Left), new XAttribute("y", box.Top)),
         new XElement(A + "ext", new XAttribute("cx", box.Width), new XAttribute("cy", box.Height)),
@@ -670,7 +691,7 @@ internal sealed partial class PresentationEditor
 
     // Tabellen, Diagramme und Bilder
 
-    private static void AddFrame(NewSlideState slide, Box box, string name, XElement content, params XAttribute[] locks)
+    private static void AddFrame(SlideState slide, Box box, string name, XElement content, params XAttribute[] locks)
     {
         var id = slide.NextId();
         slide.Tree.Add(new XElement(
@@ -684,7 +705,7 @@ internal sealed partial class PresentationEditor
             new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", content.Name.NamespaceName == A.NamespaceName ? A.NamespaceName.Replace("/main", "/table", StringComparison.Ordinal) : content.Name.NamespaceName), content))));
     }
 
-    private void AddTable(NewSlideState slide, Box box, List<List<object?>> rows)
+    private void AddTable(SlideState slide, Box box, List<List<object?>> rows)
     {
         var columns = rows.Max(row => row.Count);
         if (columns == 0)
@@ -724,7 +745,7 @@ internal sealed partial class PresentationEditor
 
     private static bool IsNumber(object? value) => value is not bool && (value is IFormattable || NumberText().IsMatch(value?.ToString() ?? ""));
 
-    private void AddChart(NewSlideState slide, Box box, SlideChart input)
+    private void AddChart(SlideState slide, Box box, SlideChart input)
     {
         if (input.Categories.Count == 0 || input.Series.Count == 0)
         {
@@ -779,7 +800,7 @@ internal sealed partial class PresentationEditor
             Ns.C + "chart", new XAttribute(XNamespace.Xmlns + "c", Ns.C), new XAttribute(Ns.R + "id", Package.Relate(slide.Part, "chart", chartPart))));
     }
 
-    private void AddImage(NewSlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
+    private void AddImage(SlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
     {
         var info = ImageInfo.Read(data);
         var scale = Math.Min(maxScale, Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu));
@@ -802,7 +823,7 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Foliennummer und Fußzeile des Layouts, wie PowerPoint sie auf neue Folien übernimmt.</summary>
-    private static void AddFurniture(NewSlideState slide)
+    private static void AddFurniture(SlideState slide)
     {
         foreach (var shape in slide.Layout.Placeholders)
         {
@@ -817,7 +838,7 @@ internal sealed partial class PresentationEditor
 
     // Notizen
 
-    private void AddNotes(NewSlideState slide, string text)
+    private void AddNotes(SlideState slide, string text)
     {
         var master = NotesMaster();
         var shapes = _deck.Shapes(master).ToList();

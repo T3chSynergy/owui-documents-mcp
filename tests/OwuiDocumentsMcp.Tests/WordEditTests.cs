@@ -178,6 +178,22 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Equal("landscape", first.Descendants(W + "pgSz").Single().Get(W + "orient"));
     }
 
+    [Theory]
+    [InlineData("REF Ziel", true)]
+    [InlineData("TOC \\o", false)] // Word schreibt die Einträge eines Verzeichnisses beim Aktualisieren neu.
+    public async Task Lost_targets_of_references_are_named(string field, bool isLost)
+    {
+        static string Field(string instruction, string result) =>
+            $"""<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r>""";
+        var original = ServerFixture.Word($"""
+            <w:p>{Field(field, Field("PAGEREF Ziel", "<w:r><w:t>2</w:t></w:r>"))}</w:p>
+            <w:p><w:bookmarkStart w:id="1" w:name="Ziel"/><w:r><w:t>Kapitel</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>
+            <w:p><w:r><w:t>Ende</w:t></w:r></w:p>
+            """);
+        var (_, answer) = await EditAsync(original, """{"delete_blocks": "2"}""");
+        Assert.Equal(isLost, answer["warnings"]?.ToJsonString().Contains("Cross-references in block 1", StringComparison.Ordinal) == true);
+    }
+
     [Fact]
     public async Task Look_of_existing_text_changes()
     {

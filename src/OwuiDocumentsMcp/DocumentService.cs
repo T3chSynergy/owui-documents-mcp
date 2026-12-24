@@ -404,13 +404,22 @@ internal static class DocumentService
 
     public static DocumentResult CreatePptx(CreatePptxInput input, Source? source, IReadOnlyDictionary<string, byte[]> images, DocumentsOptions options)
     {
-        var hasSlides = input.Slides is { Count: > 0 };
-        if (!hasSlides && input.Values is not { Count: > 0 } && input.Replace is not { Count: > 0 })
+        var slides = input.Slides ?? [];
+        var changesSlides = input.ChangeShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteSlides)
+            || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null);
+        var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
+        if (slides.Count == 0 && !fills && !changesSlides)
         {
-            throw new DocumentException("Pass `slides`, or `values` or `replace` together with `template`.");
+            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `delete_slides`, `slide_order`, `replace` or `values`.");
         }
 
-        ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
+        ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
+        ExpectSource(source, changesSlides, "Changes to existing slides need a `template`, the file that is edited.");
+        if (changesSlides && input.KeepTemplateSlides == false)
+        {
+            throw new DocumentException("Changes to existing slides do not go with keep_template_slides=false.");
+        }
+
         var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language);
         var values = new Values(input.Values);
         var notes = new List<string>();
@@ -418,7 +427,7 @@ internal static class DocumentService
         if (source is not null)
         {
             var existing = editor.SlideCount;
-            if (!Keeps(source, input.KeepTemplateSlides, editor.HasPlaceholders) && (hasSlides || input.KeepTemplateSlides == false))
+            if (!changesSlides && !Keeps(source, input.KeepTemplateSlides, editor.HasPlaceholders) && (slides.Count > 0 || input.KeepTemplateSlides == false))
             {
                 editor.Clear();
                 if (existing > 0)
@@ -426,17 +435,33 @@ internal static class DocumentService
                     notes.Add($"The {existing} slides of the template were left out. keep_template_slides=true keeps them.");
                 }
             }
-            else if (existing > 0 && hasSlides)
+            else if (existing > 0 && slides.Exists(slide => slide.AfterSlide is null))
             {
-                notes.Add($"The new slides follow after the {existing} existing ones. keep_template_slides=false drops those.");
+                notes.Add($"New slides without after_slide follow after the {existing} existing ones. keep_template_slides=false drops those.");
             }
-
-            editor.Fill(values);
-            replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
         }
 
-        input.Slides?.ForEach(editor.Add);
-        var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? input.Slides?[0].Title : null)));
+        var places = SlideOrder.Plan(editor.SlideCount, input.DeleteSlides, input.SlideOrder, slides.ConvertAll(slide => slide.AfterSlide));
+        var arrangement = editor.Arrangement();
+        if (source is not null)
+        {
+            editor.Fill(values);
+            replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
+            var shapes = new ShapeChanges(editor);
+            foreach (var (index, change) in (input.ChangeShapes ?? []).Index())
+            {
+                shapes.Apply(change, $"change_shapes[{index}]");
+            }
+
+            foreach (var (name, value) in input.ReplaceImages ?? [])
+            {
+                new SlidePictures(editor).Replace(name, Picture(value, images, options.Language));
+            }
+        }
+
+        var added = slides.Select((slide, index) => editor.Add(slide, places.IndexOf(new SlidePlace(null, index)) + 1)).ToList();
+        arrangement.Apply(places, added);
+        var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));
         ReportFilling(result, values, replaced);
         result.Note("notes", notes);
         result.Note("warnings", editor.Warnings.Distinct());

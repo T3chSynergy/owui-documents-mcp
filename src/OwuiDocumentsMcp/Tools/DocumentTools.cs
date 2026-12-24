@@ -21,7 +21,7 @@ internal sealed class DocumentTools(
 
         Reading: pass the id from the attached_files block as `file`. Start with inspect_document. It shows what plain text hides, such as formulas, styles, layouts, comments and template placeholders. Then read parts with read_xlsx, read_docx or read_pptx. Prefer these tools over text search when structure, formulas or formatting matter.
 
-        Creating: create_docx, create_xlsx and create_pptx store a new file and return its id. The original is never changed. To edit a file, pass its id as `template`.
+        Creating: create_docx, create_xlsx and create_pptx store a new file and return its id. The original is never changed. To edit a file, pass its id as `template` and change only what the user asked for.
 
         Changing a Word document of the user: with track_changes=true every change stays visible and can be accepted or rejected in Word. Follow what the user said. Use it when others review the document or changes are already tracked in it. If it is unclear what the user wants, ask before creating the file. Remarks, questions and reasons belong in `comments`, not in the text.
 
@@ -29,7 +29,7 @@ internal sealed class DocumentTools(
 
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
-        Afterwards: check the returned warnings and formula_errors and correct the file if needed. If you have vision, look at a new presentation with view_slides and correct slides where text is cut off, overlaps or looks unbalanced. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
+        Afterwards: check the returned warnings and formula_errors and correct the file if needed. If you have vision, look at a new or changed presentation with view_slides and correct slides where text is cut off, overlaps or looks unbalanced, for example with change_shapes. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
         """;
 
     private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -103,7 +103,7 @@ internal sealed class DocumentTools(
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
 
-            To add something to an existing document, find the right block with read_docx and use `insert`. Use `replace` to change wording. `track_changes` marks both for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
+            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {
@@ -137,11 +137,14 @@ internal sealed class DocumentTools(
             Create a PowerPoint file with text, tables, native charts, images and diagrams, from a template, or as an edited copy.
 
             The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
+
+            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `change_shapes` moves, resizes, rewrites or deletes single shapes, and `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
             """,
             async (input, token, cancel) =>
             {
                 var source = await TemplateAsync(token, input.Template, cancel);
-                var images = await ImagesAsync(token, input.Slides?.Select(slide => slide.Image).OfType<string>().Where(image => image.Trim().Length > 0) ?? [], cancel);
+                var pictures = (input.Slides?.Select(slide => slide.Image).OfType<string>().Where(image => image.Trim().Length > 0) ?? []).Concat(NewPictures(input.ReplaceImages));
+                var images = await ImagesAsync(token, pictures, cancel);
                 var result = await RunAsync(() => DocumentService.CreatePptx(input, source, images, _options), cancel);
                 return await StoreAsync(token, input.Filename, OfficeKind.Pptx, result, cancel);
             }),

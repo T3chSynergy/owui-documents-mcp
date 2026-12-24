@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using OwuiDocumentsMcp.Excel;
 using OwuiDocumentsMcp.Office;
@@ -12,6 +13,7 @@ namespace OwuiDocumentsMcp.PowerPoint;
 internal sealed class PresentationView(OfficeFile file)
 {
     private readonly Presentation _deck = new(file.Package);
+    private HashSet<string> _twice = []; // Namen, die auf der gezeigten Folie mehrfach vorkommen.
 
     private Package Package => file.Package;
 
@@ -87,6 +89,7 @@ internal sealed class PresentationView(OfficeFile file)
             var slide = slides[number - 1];
             var layout = _deck.LayoutOf(slide);
             var lines = new List<string> { $"## Slide {number} of {slides.Count} (layout \"{layout?.Name}\"{(IsHidden(slide) ? ", hidden" : "")})" };
+            _twice = Package.Tree(slide).Descendants(Ns.P + "cNvPr").GroupBy(node => node.Get("name")?.Trim() ?? "", StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             lines.AddRange(_deck.Shapes(slide).SelectMany(shape => ShapeLines(shape, slide, layout, "  ")));
             if (Notes(slide) is { Length: > 0 } notes)
             {
@@ -126,7 +129,7 @@ internal sealed class PresentationView(OfficeFile file)
     private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Art einer Form in Worten.</summary>
-    private static string Kind(Shape shape)
+    internal static string Kind(Shape shape)
     {
         var data = shape.Node.Element(Ns.A + "graphic")?.Element(Ns.A + "graphicData");
         return shape.Node.Name.LocalName switch
@@ -151,7 +154,8 @@ internal sealed class PresentationView(OfficeFile file)
         var role = shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : kind;
         role += kind == "group" ? "" : string.Concat(Media.NamesIn(Package, slide, shape.Node).Select(image => " " + image));
         var box = _deck.Position(shape, layout);
-        var head = $"{indent}- \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
+        var id = _twice.Contains(shape.Name.Trim()) || shape.Name.Length == 0 ? $"id {shape.Id}, " : ""; // Damit create_pptx die richtige Form ändert.
+        var head = $"{indent}- \"{shape.Name}\" ({id}{role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
         if (kind == "group")
         {
             return Shape.In(shape.Node).SelectMany(child => ShapeLines(child, slide, layout, indent + "  ")).Prepend(head + ":");
@@ -178,13 +182,7 @@ internal sealed class PresentationView(OfficeFile file)
         var lines = new List<string>();
         foreach (var paragraph in body?.Elements(Ns.A + "p") ?? [])
         {
-            var text = string.Concat(paragraph.Elements().Select(child => child.Name.LocalName switch
-            {
-                "r" => Run(child, part),
-                "br" => " / ",
-                "fld" => $"{{{child.Get("type") ?? "field"}: {child.Element(Ns.A + "t")?.Value}}}",
-                _ => "",
-            })).Replace("****", "", StringComparison.Ordinal);
+            var text = Text(paragraph, part);
             if (!string.IsNullOrWhiteSpace(text))
             {
                 lines.Add(new string(' ', 2 * Math.Clamp(paragraph.Element(Ns.A + "pPr").Int("lvl"), 0, 8)) + text);
@@ -194,24 +192,51 @@ internal sealed class PresentationView(OfficeFile file)
         return lines;
     }
 
-    private string Run(XElement run, string part)
+    private string Text(XElement paragraph, string part)
     {
-        var text = run.Element(Ns.A + "t")?.Value ?? "";
-        var properties = run.Element(Ns.A + "rPr");
-        if (properties is null || string.IsNullOrWhiteSpace(text))
+        var (text, marked, target) = (new StringBuilder(), new MarkedText(), (string?)null);
+        foreach (var node in paragraph.Elements())
         {
-            return text;
+            switch (node.Name.LocalName)
+            {
+                case "r":
+                    var properties = node.Element(Ns.A + "rPr");
+                    var link = Package.Relation(part, properties?.Element(Ns.A + "hlinkClick")?.Get(Ns.R + "id")) is { IsExternal: true } relation ? relation.Target : null;
+                    if (link != target)
+                    {
+                        Flush(link is null ? ' ' : '[');
+                        text.Append(link is null ? "" : "[");
+                        target = link;
+                    }
+
+                    marked.Write((node.Element(Ns.A + "t")?.Value ?? "").Replace('\n', ' '), Look(properties));
+                    break;
+                case "br":
+                    Flush(' ');
+                    target = null;
+                    text.Append(" / ");
+                    break;
+                case "fld":
+                    Flush('{');
+                    target = null;
+                    text.Append(CultureInfo.InvariantCulture, $"{{{node.Get("type") ?? "field"}: {node.Element(Ns.A + "t")?.Value}}}");
+                    break;
+            }
         }
 
-        var core = text.Trim();
-        var start = text.IndexOf(core, StringComparison.Ordinal);
-        var marked = properties.Flag("i") ? $"*{core}*" : core;
-        marked = properties.Flag("b") ? $"**{marked}**" : marked;
-        marked = text[..start] + marked + text[(start + core.Length)..];
-        return Package.Relation(part, properties.Element(Ns.A + "hlinkClick")?.Get(Ns.R + "id")) is { IsExternal: true } link
-            ? $"[{marked}]({link.Target})"
-            : marked;
+        Flush(' ');
+        return text.ToString();
+
+        void Flush(char next)
+        {
+            text.Append(marked.Take(text.Length > 0 ? text[^1] : ' ', target is null ? next : ']'));
+            text.Append(target is null ? "" : $"]({target})");
+        }
     }
+
+    /// <summary>Fett, kursiv und durchgestrichen als Buchstaben b, i und s.</summary>
+    internal static string Look(XElement? properties) =>
+        $"{(properties.Flag("b") ? "b" : "")}{(properties.Flag("i") ? "i" : "")}{(properties?.Get("strike") is null or "noStrike" ? "" : "s")}";
 
     private List<string> Table(XElement table, string part) =>
     [

@@ -196,6 +196,18 @@ internal sealed class CreatePptxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
+    [Description("Change the position, size, text or font size of existing shapes, or delete them")]
+    public List<ShapeChangeInput>? ChangeShapes { get; init; }
+
+    [Description(Describe.ReplaceImages)]
+    public Dictionary<string, string>? ReplaceImages { get; init; }
+
+    [Description("Existing slides to delete, such as '4' or '2,5-7'. All slide numbers mean the template file as it is now")]
+    public string? DeleteSlides { get; init; }
+
+    [Description("New order of the existing slides, e.g. '1,3,2,4-9'. Names every slide that stays")]
+    public string? SlideOrder { get; init; }
+
     [Description("Keep the existing slides of the template. Decided automatically if left out")]
     public bool? KeepTemplateSlides { get; init; }
 
