@@ -173,6 +173,7 @@ Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'owui-d
 | Eine Präsentation sieht in der Vorschau von Open WebUI falsch aus, etwa mit schwarzer Schrift auf dunklem Grund | Die Vorschau zeigt Folien nur vereinfacht. Die Datei herunterladen und in PowerPoint ansehen. |
 | Folien sehen im Bild anders aus als in PowerPoint, und das Modell nennt eine fehlende Schrift | Die Schrift auf dem Server installieren, und zwar „für alle Benutzer“. Danach den App-Pool neu starten. |
 | Das Modell benutzt die Werkzeuge nicht | Im Chat unter **+ > Werkzeuge** einschalten. „Function Calling“ darf nicht auf „Legacy“ stehen, und das Modell muss Werkzeuge beherrschen. |
+| Ein lokal betriebenes Modell ruft Werkzeuge falsch oder gar nicht auf, obwohl sie eingeschaltet sind | Das Kontextfenster des Modells ist zu klein eingestellt, der Anfang der Anfrage mit den Werkzeugen geht verloren. Das Fenster vergrößern oder in Open WebUI die „Werkzeugsuche“ einschalten, siehe [Benutzen](../README.md#benutzen). |
 
 ## Deinstallation
 

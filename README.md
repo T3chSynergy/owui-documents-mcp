@@ -91,9 +91,16 @@ Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“
 Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
 Open WebUI muss bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
 
-Die Beschreibungen der zehn Werkzeuge sind zusammen rund 35.000 Zeichen lang. Mit den eigenen Werkzeugen von Open WebUI
-begann eine Anfrage im Test mit 15.000 bis 20.000 Token. Bei lokal betriebenen Modellen muss das Kontextfenster dafür
-groß genug eingestellt sein.
+Die Beschreibungen der zehn Werkzeuge sind zusammen rund 35.000 Zeichen lang, je nach Modell 6.000 bis 10.000 Token.
+Open WebUI schickt sie dem Modell mit jeder Anfrage mit, zusammen mit seinen eigenen Werkzeugen. Im Test begann eine
+Anfrage so mit 14.000 bis 20.000 Token und wuchs mit den gelesenen Dateien auf bis zu 32.000. Bei lokal betriebenen
+Modellen muss das Kontextfenster dafür groß genug eingestellt sein. 64.000 Token sind eine sichere Wahl.
+
+Wird der Kontext knapp, hilft in Open WebUI die „Werkzeugsuche“ (englisch „Tool Search“, in den Admin-Einstellungen
+unter „Benutzeroberfläche“, Abschnitt „Werkzeuge“). Das Modell bekommt große Werkzeuge dann nur als eine Zeile und lädt
+ihre Beschreibung bei Bedarf nach. Im Test lösten ein großes und ein kleines Modell damit weiter alle Aufgaben, und eine
+einfache Anfrage zum Lesen sank auf etwa ein Viertel der Token. Billiger wurde es bei Modellen über eine API nicht:
+Anbieter rechnen den wiederkehrenden Anfang einer Anfrage meist ohnehin verbilligt ab.
 
 ## Vorlagen
 

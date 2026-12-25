@@ -174,6 +174,17 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
     }
 
     [Fact]
+    public async Task A_tool_without_arguments_ignores_a_placeholder()
+    {
+        // Kleine Modelle schicken list_templates manchmal ein erfundenes Argument mit, statt ein leeres Objekt zu schreiben.
+        var plain = await server.ReadAsync("list_templates", new { });
+        Assert.Equal(plain, await server.ReadAsync("list_templates", new { dummy = "true" }));
+
+        // Wo es Argumente gibt, bleibt ein unbekanntes ein Fehler, den die Meldung erklärt.
+        await server.RefuseAsync("inspect_document", new { file = "angebot", dummy = "true" }, "dummy: this argument does not exist. Allowed: file");
+    }
+
+    [Fact]
     public async Task Example_templates_can_be_filled()
     {
         var listing = await server.ReadAsync("list_templates", new { });

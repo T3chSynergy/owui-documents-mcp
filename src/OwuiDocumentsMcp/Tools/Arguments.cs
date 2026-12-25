@@ -24,7 +24,10 @@ internal sealed class SelectionTextAttribute : Attribute;
 internal static class Arguments
 {
     public static T Bind<T>(IDictionary<string, JsonElement>? arguments) =>
-        (T)Fill(typeof(T), (arguments ?? new Dictionary<string, JsonElement>()).Select(entry => (entry.Key, entry.Value)), "");
+        // Ein Werkzeug ohne Argumente nimmt hin, was trotzdem kommt. Kleine Modelle schicken dort manchmal einen Platzhalter mit.
+        typeof(T).GetProperties().Length == 0
+            ? Activator.CreateInstance<T>()
+            : (T)Fill(typeof(T), (arguments ?? new Dictionary<string, JsonElement>()).Select(entry => (entry.Key, entry.Value)), "");
 
     private static string NameOf(PropertyInfo property) => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name);
 
