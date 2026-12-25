@@ -19,3 +19,10 @@ updates:
       skiasharp:
         patterns:
           - "SkiaSharp*"
+      # Die Pakete des Testprojekts ändern am Programm nichts. Sie kommen deshalb in einem Pull Request statt in
+      # einem je Paket, denn jeder Merge veröffentlicht das Docker-Image neu.
+      tests:
+        patterns:
+          - "Microsoft.AspNetCore.Mvc.Testing"
+          - "Microsoft.NET.Test.Sdk"
+          - "xunit*"
