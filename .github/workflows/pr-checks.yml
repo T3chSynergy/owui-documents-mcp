@@ -347,34 +347,9 @@ jobs:
       - name: Image bauen
         run: docker build -t owui-documents-mcp .
 
-      - name: Vorläufige Diagnose (endet der Container ohne Adresse von selbst?)
-        run: |
-          show() {
-            docker inspect -f "$1: {{.State.Status}}, Exit-Code {{.State.ExitCode}}" "$1"
-            docker logs "$1" 2>&1 | head -n 4 | cut -c1-300
-          }
-          docker run -d --name probe1 owui-documents-mcp
-          docker run -d --init --name probe2 owui-documents-mcp
-          docker run -d --name probe3 -e Documents__OpenWebUiUrl=http://127.0.0.1:9 owui-documents-mcp
-          sleep 20
-          show probe1
-          show probe2
-          show probe3
-          docker exec probe3 bash -c \
-            'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /health HTTP/1.0\r\n\r\n" >&3 && cat <&3' || true
-          echo
-          if [[ $(docker inspect -f '{{.State.Status}}' probe1) == running ]]; then
-            pid=$(docker inspect -f '{{.State.Pid}}' probe1)
-            docker top probe1 -eLo pid,tid,stat,pcpu,wchan:30,comm || true
-            sudo grep -E "^(State|Threads|SigBlk|SigIgn|SigCgt)" "/proc/$pid/status" || true
-            sudo apt-get install -y -q gdb > /dev/null 2>&1 || true
-            sudo gdb -batch -ex "set sysroot /proc/$pid/root" -ex "attach $pid" \
-              -ex "thread apply all bt 14" 2>&1 | grep -v "^\[New\|^warning\|^Reading\|^Download" | head -n 150 || true
-          fi
-          docker rm -f probe1 probe2 probe3 > /dev/null
-
       - name: Ohne Adresse von Open WebUI startet der Server nicht und sagt, was fehlt
         run: |
+          # Der Container muss von selbst enden, sonst startet Docker ihn nicht neu.
           status=0
           output=$(timeout -k 5 60 docker run --rm owui-documents-mcp 2>&1) || status=$?
           first=$(head -n 1 <<<"$output")

@@ -43,6 +43,7 @@ Das Docker-Image baut auf dem Image `mcr.microsoft.com/dotnet/aspnet` von Micros
 | `fonts-liberation-sans-narrow` | Schrift Liberation Sans Narrow | GPL-2 mit Ausnahme für Schriften | Red Hat, Inc. |
 | `fonts-dejavu-core`, `fonts-dejavu-mono` | Schriften DejaVu Sans, Serif und Mono | Bitstream Vera, Teile gemeinfrei | Bitstream, Inc. und andere |
 | `libfontconfig1`, `fontconfig-config` | Schriftverwaltung | MIT-ähnlich | Keith Packard und andere |
+| `tini` | Startet den Server im Container und reicht Signale weiter | MIT | Thomas Orozco |
 
 Die Lizenztexte dieser Pakete und aller übrigen Teile von Ubuntu stehen im Image unter
 `/usr/share/doc/<Paket>/copyright`, die der .NET-Laufzeit (MIT) unter `/usr/share/dotnet`. Die Quelltexte der Pakete

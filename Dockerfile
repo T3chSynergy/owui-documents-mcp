@@ -27,7 +27,7 @@ LABEL org.opencontainers.image.source="https://github.com/T3chSynergy/owui-docum
 
 # Zum Zeichnen von Folien, Mermaid und SVG braucht der Server die Schriftverwaltung von Linux und Schriften. Carlito,
 # Caladea und Liberation haben die Maße von Calibri, Cambria, Arial, Arial Narrow, Times New Roman und Courier New.
-# Damit laufen Zeilen wie in Office. DejaVu liefert Zeichen, die den anderen fehlen.
+# Damit laufen Zeilen wie in Office. DejaVu liefert Zeichen, die den anderen fehlen. tini: siehe ENTRYPOINT.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     libfontconfig1 \
@@ -36,6 +36,7 @@ RUN apt-get update \
     fonts-liberation \
     fonts-liberation-sans-narrow \
     fonts-dejavu-core \
+    tini \
   && rm -rf /var/lib/apt/lists/*
 COPY deploy/docker/fonts.conf /etc/fonts/local.conf
 
@@ -55,4 +56,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/${ASPNETCORE_HTTP_PORTS:-8080} && printf "GET /health HTTP/1.0\r\n\r\n" >&3 && grep -q "200 OK" <&3'
 
-ENTRYPOINT ["dotnet", "OwuiDocumentsMcp.dll"]
+# tini startet den Server als Kindprozess und reicht Signale weiter, etwa das zum Beenden. Dem ersten Prozess eines
+# Containers stellt Linux das Signal nicht zu, mit dem sich .NET nach einem Absturz selbst beendet: Auf ARM64 liefe
+# der Server dann mit voller Last weiter, statt zu enden und neu zu starten. -s vermeidet eine Warnung bei --init.
+ENTRYPOINT ["tini", "-s", "--", "dotnet", "OwuiDocumentsMcp.dll"]
