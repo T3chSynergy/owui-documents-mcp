@@ -335,12 +335,12 @@ internal sealed class ChangeReview(WordEditor editor)
             .Where(part => part.Count > 0).Select(part => $"{part.Verb} in {part.Scope}").ToList();
         // Was der Aufruf selbst neu markiert hat, zählt hier nicht. Davon berichtet ein eigener Hinweis.
         var roots = Roots();
-        var remain = _left > 0 || _open.Exists(node => node.Ancestors().Any(roots.Contains));
+        var open = _open.Where(node => node.Ancestors().Any(roots.Contains)).ToList();
         if (done.Count > 0)
         {
-            notes.Add($"Tracked changes were {string.Join(" and ", done)}. {(remain ? "Others remain in the document." : "None remain in the document.")}");
+            notes.Add($"Tracked changes were {string.Join(" and ", done)}. {Remaining(open)}");
         }
-        else if (!remain)
+        else if (open.Count == 0 && _left == 0)
         {
             notes.Add("accept_changes and reject_changes changed nothing, because the document has no tracked changes.");
         }
@@ -349,6 +349,58 @@ internal sealed class ChangeReview(WordEditor editor)
         {
             warnings.Add($"{_left} tracked changes to merged table cells or formulas are still open. Only Word can accept or reject these. Tell the user.");
         }
+    }
+
+    /// <summary>
+    /// Was offen bleibt, mit den Blocknummern der neuen Datei: Ein weiterer Aufruf baut auf ihr auf, und dort zählen die
+    /// Blöcke anders, sobald ein Absatz weggefallen ist. "Offen" steht ausdrücklich da, weil ein Modell eine nicht
+    /// angenommene Überarbeitung sonst für abgelehnt hält.
+    /// </summary>
+    private string Remaining(List<XElement> open)
+    {
+        if (open.Count == 0)
+        {
+            return _left > 0 ? "Others are still open, see the warnings." : "None remain in the document.";
+        }
+
+        var numbers = editor.Parts.Blocks().ToDictionary(block => block.Node, block => block.Number);
+        var (places, loose) = (new SortedSet<int>(), new HashSet<XElement>());
+        foreach (var node in open)
+        {
+            // Eine Markierung steht in einem Block oder umschließt mehrere.
+            var blocks = node.AncestorsAndSelf().Where(numbers.ContainsKey).Take(1).Concat(node.Descendants().Where(numbers.ContainsKey)).ToList();
+            blocks.ForEach(block => places.Add(numbers[block]));
+            if (blocks.Count == 0)
+            {
+                loose.Add(node);
+            }
+        }
+
+        // Eine Fuß- oder Endnote gehört zu dem Block, der auf sie verweist. Was dann noch übrig ist, steht außerhalb der
+        // Blöcke, etwa in Kopf- und Fußzeilen oder in der Seiteneinrichtung.
+        var noted = new HashSet<XElement>();
+        foreach (var (block, number) in loose.Count > 0 ? numbers : [])
+        {
+            var own = NotesOf(block).Where(loose.Contains).ToList();
+            if (own.Count > 0)
+            {
+                places.Add(number);
+                noted.UnionWith(own);
+            }
+        }
+
+        const string Outside = "places outside the blocks such as headers and footers, which only 'all' reaches.";
+        if (places.Count == 0)
+        {
+            return $"Still open, neither accepted nor rejected: {Outside}";
+        }
+
+        // Derselbe Block kann jetzt die Nummer tragen, die der Aufruf gerade für einen anderen genannt hat.
+        var before = editor.Blocks.ToDictionary(block => block.Node, block => block.Number);
+        var isShifted = numbers.Any(block => places.Contains(block.Value) && before.TryGetValue(block.Key, out var old) && old != block.Value);
+        return $"Still open, neither accepted nor rejected: block {Selection.Show(places)} of the new file."
+            + (isShifted ? " Block numbers have shifted: these are the new ones." : "")
+            + (loose.Count > noted.Count ? $" Also open: {Outside}" : "");
     }
 
     private void Count(Verdict verdict)

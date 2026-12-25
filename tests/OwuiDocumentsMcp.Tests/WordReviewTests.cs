@@ -107,10 +107,66 @@ public sealed class WordReviewTests(ServerFixture server) : IClassFixture<Server
         Assert.DoesNotContain(moved.Descendants(), node => node.Name.LocalName.StartsWith("move", StringComparison.Ordinal));
         Assert.Equal("Verschobener Satz.", moved.Elements(W + "p").ElementAt(5).Descendants(W + "t").TextOf());
         Assert.NotEmpty(Marks(moved));
-        Assert.Equal("Tracked changes were rejected in block 6. Others remain in the document.", (string)answer["notes"]![0]!);
+        // Der zweite Ort der Verschiebung ist weg. Die Tabelle ist in der neuen Datei deshalb Block 8, nicht mehr Block 9.
+        Assert.Equal(
+            "Tracked changes were rejected in block 6. Still open, neither accepted nor rejected: block 1-2, 4-5, 7-8 of the new file. Block numbers have shifted: these are the new ones.",
+            (string)answer["notes"]![0]!);
 
         var text = await server.ReadAsync("read_docx", new { file = server.OpenWebUi.Put("a", "entwurf.docx", ServerFixture.Word(Reviewed)) });
         Assert.Contains("[-monatlich-][+wöchentlich+]", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_stays_open_is_named_with_the_blocks_of_the_new_file()
+    {
+        const string eva = "w:author=\"Eva\" w:date=\"2026-01-02T10:00:00Z\"";
+        const string outside = "places outside the blocks such as headers and footers, which only 'all' reaches.";
+        var original = ServerFixture.Word(
+            $"""
+            <w:p><w:pPr><w:rPr><w:del w:id="1" {eva}/></w:rPr></w:pPr><w:del w:id="2" {eva}><w:r><w:delText>Weg.</w:delText></w:r></w:del></w:p>
+            <w:p><w:r><w:t>Bleibt.</w:t></w:r></w:p>
+            <w:p><w:pPr><w:rPr><w:ins w:id="3" {eva}/></w:rPr></w:pPr><w:ins w:id="4" {eva}><w:r><w:t>Neu.</w:t></w:r></w:ins></w:p>
+            <w:p><w:r><w:t>Schluss</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>
+            """,
+            package =>
+            {
+                package.Add(
+                    "word/footnotes.xml",
+                    Xml.Parse($"""<w:footnotes xmlns:w="{Ns.W}"><w:footnote w:id="2"><w:p><w:r><w:t>Quelle</w:t></w:r><w:ins w:id="5" {eva}><w:r><w:t xml:space="preserve"> 2026</w:t></w:r></w:ins></w:p></w:footnote></w:footnotes>"""),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml");
+                package.Relate("word/document.xml", "footnotes", "word/footnotes.xml");
+                package.Add(
+                    "word/header1.xml",
+                    Xml.Parse($"""<w:hdr xmlns:w="{Ns.W}"><w:p><w:r><w:t>Kopf</w:t></w:r><w:ins w:id="6" {eva}><w:r><w:t xml:space="preserve"> neu</w:t></w:r></w:ins></w:p></w:hdr>"""),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml");
+                var section = package.Tree("word/document.xml").Element(W + "body")!.Element(W + "sectPr")!;
+                section.AddFirst(new XElement(W + "headerReference", new XAttribute(W + "type", "default"), new XAttribute(Ns.R + "id", package.Relate("word/document.xml", "header", "word/header1.xml"))));
+            });
+
+        // Mit dem gelöschten Absatz fällt Block 1 weg. Der neue Absatz ist in der neuen Datei Block 2, nicht mehr Block 3, und
+        // die Fußnote gehört zu Block 3.
+        var (first, data) = await server.CreateAsync("create_docx", new { filename = "fertig", template = server.OpenWebUi.Put("a", "entwurf.docx", original), accept_changes = "1" });
+        Assert.Equal(["Bleibt.", "Neu.", "Schluss"], Texts(Body(data)));
+        Assert.Equal(
+            $"Tracked changes were accepted in block 1. Still open, neither accepted nor rejected: block 2-3 of the new file. Block numbers have shifted: these are the new ones. Also open: {outside}",
+            (string)first["notes"]![0]!);
+
+        // Der nächste Aufruf baut auf der neuen Datei auf. Mit der alten Nummer träfe er den falschen Block.
+        var next = server.OpenWebUi.Put("a", "zwischenstand.docx", data);
+        var (second, rest) = await server.CreateAsync("create_docx", new { filename = "fertig", template = next, reject_changes = "2" });
+        Assert.Equal(["Bleibt.", "Schluss"], Texts(Body(rest)));
+        Assert.Equal("Quelle 2026", Package.Load(rest).Tree("word/footnotes.xml").Descendants(W + "t").TextOf());
+        Assert.Equal(
+            $"Tracked changes were rejected in block 2. Still open, neither accepted nor rejected: block 2 of the new file. Block numbers have shifted: these are the new ones. Also open: {outside}",
+            (string)second["notes"]![0]!);
+
+        // Ohne Verschiebung steht der Satz dazu nicht da.
+        var (third, last) = await server.CreateAsync("create_docx", new { filename = "fertig", template = server.OpenWebUi.Put("a", "fast fertig.docx", rest), accept_changes = "2" });
+        Assert.Equal($"Tracked changes were accepted in block 2. Still open, neither accepted nor rejected: {outside}", (string)third["notes"]![0]!);
+
+        var (done, clean) = await server.CreateAsync("create_docx", new { filename = "fertig", template = server.OpenWebUi.Put("a", "kopf.docx", last), reject_changes = "all" });
+        Assert.Equal("Kopf", Package.Load(clean).Tree("word/header1.xml").Descendants(W + "t").TextOf());
+        Assert.Equal("Tracked changes were rejected in the whole document. None remain in the document.", (string)done["notes"]![0]!);
     }
 
     [Fact]

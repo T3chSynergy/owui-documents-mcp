@@ -123,7 +123,7 @@ internal sealed class CreateDocxInput
     [SelectionText]
     public string? AcceptChanges { get; init; }
 
-    [Description("Rejects tracked changes, same format. 'all' in one of the two covers every block the other does not name")]
+    [Description("Rejects tracked changes, same format. One call can do both: 'all' in one of the two covers every block the other does not name")]
     [SelectionText]
     public string? RejectChanges { get; init; }
 
