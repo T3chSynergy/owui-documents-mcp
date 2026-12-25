@@ -386,6 +386,30 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Fact]
+    public async Task A_note_stands_below_a_chart_with_a_given_place()
+    {
+        // Das Modell nennt nur für das Diagramm eine Stelle. Die Quellenangabe danach gehört trotzdem darunter.
+        var deck = SlideTests.Deck(Title("Zeitplan") + Body("Pilot im Februar", "Schulung im März", "Start im April"));
+        const string Call = """
+            {"add_shapes": [{"slide": 1, "chart": CHART, "left": 17, "top": 4.5, "width": 14, "height": HEIGHT}, {"slide": 1, "text": "Quelle: Projektplan", "font_size": 11}]}
+            """;
+        var (result, answer) = await EditAsync(Put(deck), Call.Replace("CHART", Chart).Replace("HEIGHT", "9", StringComparison.Ordinal));
+        Assert.Null(answer["warnings"]);
+        var boxes = Added(answer).ConvertAll(entry => BoxOf(result, 1, NameIn(entry)));
+        var (chart, note) = (boxes[0], boxes[1]);
+        Assert.Equal((17 * Cm, 9 * Cm), (chart.Left, chart.Height));
+        Assert.Equal(chart.Left, note.Left);
+        Assert.InRange(note.Top - (chart.Top + chart.Height), 0, Cm);
+
+        // Reicht das Diagramm bis an den unteren Rand, ist darunter kein Platz. Der Text kommt dann auf die freie Fläche.
+        (result, answer) = await EditAsync(Put(deck), Call.Replace("CHART", Chart).Replace("HEIGHT", "13.5", StringComparison.Ordinal));
+        boxes = Added(answer).ConvertAll(entry => BoxOf(result, 1, NameIn(entry)));
+        Assert.False(Overlap(boxes[0], boxes[1]), boxes[1].ToString());
+        Assert.True(boxes[1].Left < boxes[0].Left, boxes[1].ToString());
+        Assert.True(boxes[1].Top + boxes[1].Height <= result.Height, boxes[1].ToString());
+    }
+
+    [Fact]
     public async Task A_picture_alone_stands_in_the_middle()
     {
         // Unter dem Titel ist alles frei. Ein flaches Bild hängt dann nicht oben, sondern steht in der Mitte der Fläche.
@@ -418,6 +442,13 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Null(answer["warnings"]);
         (_, answer) = await EditAsync(template, Call.Replace("HEIGHT", "2, \"font_size\": 6", StringComparison.Ordinal));
         Assert.Null(answer["warnings"]);
+
+        // Ein Text danach steht unter der Tabelle, so weit sie wirklich reicht, nicht unter ihrem zu kleinen Rahmen.
+        var (result, both) = await EditAsync(template, Call.Replace("HEIGHT", "2", StringComparison.Ordinal).Replace("}]}", "}, {\"slide\": 1, \"text\": \"Stand: Dezember\", \"font_size\": 11}]}", StringComparison.Ordinal));
+        Assert.DoesNotContain("lies over", both["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        var (table, note) = (BoxOf(result, 1, NameIn(Added(both)[0])), BoxOf(result, 1, NameIn(Added(both)[1])));
+        Assert.Equal(table.Left, note.Left);
+        Assert.InRange(note.Top - (table.Top + table.Height), Cm / 2, 3 * Cm);
     }
 
     [Fact]

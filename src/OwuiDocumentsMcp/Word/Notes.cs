@@ -364,7 +364,8 @@ internal sealed partial class Notes(WordEditor editor)
         {
             var all = _parts.NoteMarks.Entries.ConvertAll(entry => entry.Mark);
             throw new DocumentException($"{place}: the document has no note '{mark}'. "
-                + (all.Count == 0 ? "It has no footnotes or endnotes." : $"Its notes are {string.Join(", ", all.Take(60))}, as read_docx shows them: [^2] is '2', [^e3] is 'e3'."));
+                + (all.Count == 0 ? "It has no footnotes or endnotes." : $"Its notes are {string.Join(", ", all.Take(60))}, as read_docx shows them: [^2] is '2', [^e3] is 'e3'.")
+                + $" This argument only changes the text of existing notes. For a new footnote, write a mark such as [^new] at its place in the text and add a line '[^new]: text' to the same content or table cell.");
         }
 
         // Manche Modelle geben die ganze Zeile zurück.

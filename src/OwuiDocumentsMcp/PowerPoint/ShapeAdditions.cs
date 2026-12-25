@@ -150,8 +150,10 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
         }
 
         var box = _deck.Position(shape, layout);
-        Remember(input.Slide, box, spot, room);
-        Warn(slide, input.Slide, shape, box, taken, tableFont);
+        // Was die Form bedeckt, ist nicht immer ihr Rahmen: Eine Tabelle wächst mit ihrem Text, und von einem Textfeld sieht man nur den Text.
+        var seen = _painter.Measure(input.Slide).Where(entry => entry.Shape.Node == shape.Node).Select(entry => (Box?)entry.Area).FirstOrDefault() ?? box;
+        Remember(input.Slide, box with { Height = Math.Max(box.Top + box.Height, seen.Top + seen.Height) - box.Top }, spot, room, taken);
+        Warn(slide, shape, box, seen, taken, tableFont);
         var role = (shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : PresentationView.Kind(shape))
             + string.Concat(Media.NamesIn(Package, part, shape.Node).Select(image => " " + image));
         var moved = number == input.Slide ? "" : $" (slide {input.Slide} of the template)";
@@ -285,10 +287,11 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
 
     /// <summary>Merkt sich den Streifen unter dem Neuen, oder was davon nach einem Text darin noch übrig ist.</summary>
     /// <param name="number">Die Nummer der Folie in der Vorlage.</param>
-    /// <param name="box">Wo das Neue steht.</param>
+    /// <param name="box">Wo das Neue steht, bis dorthin, wohin es auf der Folie reicht.</param>
     /// <param name="spot">Die Stelle, die dafür gefunden wurde.</param>
     /// <param name="room">Bei Tabellen, Diagrammen und Bildern die freie Fläche, in der es steht. Ein Bild füllt sie nicht immer aus.</param>
-    private void Remember(int number, Box box, Place spot, Place? room)
+    /// <param name="taken">Was auf der Folie schon Platz belegt hat, bevor das Neue dazukam.</param>
+    private void Remember(int number, Box box, Place spot, Place? room, List<Taken> taken)
     {
         var bottom = box.Top + box.Height;
         if (room is { Kept: > 0 })
@@ -299,8 +302,18 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
         }
         else if (room is not null)
         {
-            // Unter einer Tabelle, einem Diagramm oder Bild ohne eigenen Streifen ist nichts frei gehalten.
-            _below.Remove(number);
+            // Hier hat der Server nichts frei gehalten, etwa weil das Modell die Stelle genannt hat. Frei ist dann, was
+            // bis zum Nächsten darunter oder bis zum unteren Rand übrig ist.
+            var end = taken.Where(other => other.Box.Left < box.Left + box.Width && box.Left < other.Box.Left + other.Box.Width && other.Box.Top + other.Box.Height > bottom)
+                .Select(other => other.Box.Top).Append(_deck.Height - (_deck.Height / 9)).Min();
+            if (end > bottom)
+            {
+                _below[number] = new Box(box.Left, bottom, box.Width, end - bottom);
+            }
+            else
+            {
+                _below.Remove(number);
+            }
         }
         else if (spot.IsBelow && _below.TryGetValue(number, out var strip))
         {
@@ -509,15 +522,13 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
 
     /// <summary>Sagt dem Modell, wenn das Neue über den Rand der Folie reicht oder etwas überdeckt.</summary>
     /// <param name="slide">Die Folie.</param>
-    /// <param name="number">Ihre Nummer in der Vorlage.</param>
     /// <param name="shape">Die neue Form.</param>
     /// <param name="frame">Ihr Rahmen.</param>
+    /// <param name="box">Was sie auf der Folie bedeckt.</param>
     /// <param name="taken">Was vorher auf der Folie zu sehen war.</param>
-    private void Warn(PresentationEditor.SlideState slide, int number, Shape shape, Box frame, List<Taken> taken, double? tableFont)
+    /// <param name="tableFont">Die Schriftgröße einer Tabelle, deren Höhe das Modell genannt hat.</param>
+    private void Warn(PresentationEditor.SlideState slide, Shape shape, Box frame, Box box, List<Taken> taken, double? tableFont)
     {
-        // Was die Form bedeckt, ist nicht immer ihr Rahmen: Eine Tabelle wächst mit ihrem Text, und von einem Textfeld sieht man nur den Text.
-        var seen = _painter.Measure(number).Where(entry => entry.Shape.Node == shape.Node).Select(entry => (Box?)entry.Area).FirstOrDefault();
-        var box = seen ?? frame;
         if (tableFont is { } points && box.Height - frame.Height > Math.Max(frame.Height / 10, _deck.Height / 50))
         {
             // Die Zeilen einer Tabelle sind mindestens so hoch wie ihr Text. Wie viel das ist, weiß das Modell sonst erst nach einem Blick auf das Bild.

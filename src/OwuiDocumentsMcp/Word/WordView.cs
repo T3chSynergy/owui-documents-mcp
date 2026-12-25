@@ -176,7 +176,72 @@ internal sealed class WordView
             lines.Add($"Notes in deleted text [-…-]: {_parts.NoteMarks.Hidden}. They have no mark here. Word counts them until the deletion is accepted, "
                 + "so the numbers the user sees can be higher than the marks.");
         }
+
+        if (NoteNumbering() is { } numbering)
+        {
+            lines.Add(numbering);
+        }
     }
+
+    /// <summary>
+    /// Sagt, wo Word andere Nummern zeigt als die Zeichen, die von 1 an durch den ganzen Text zählen: Word kann auf jeder
+    /// Seite oder in jedem Abschnitt neu beginnen, bei einer anderen Zahl anfangen oder Buchstaben zeigen. Endnoten zeigt
+    /// es ohne andere Angabe als i, ii, iii. Nennt die Person eine Note bei ihrer Nummer, muss das Modell das wissen.
+    /// </summary>
+    private string? NoteNumbering()
+    {
+        var settings = _parts.Part("settings");
+        var sections = _parts.Body.Descendants(W + "sectPr").ToList();
+        var kinds = new List<string>();
+        foreach (var (kind, usual) in new[] { ("footnote", "decimal"), ("endnote", "lowerRoman") })
+        {
+            if (!_parts.NoteMarks.Entries.Exists(entry => entry.Kind == kind))
+            {
+                continue;
+            }
+
+            // Was ein Abschnitt nicht selbst festlegt, gilt für das ganze Dokument.
+            var whole = settings?.Element(W + $"{kind}Pr");
+            var places = sections.Select(section => section.Element(W + $"{kind}Pr")).DefaultIfEmpty().ToList();
+            List<string> Values(string name, string fallback) =>
+                [.. places.Select(place => place?.Element(W + name)?.Get(W + "val") ?? whole?.Element(W + name)?.Get(W + "val") ?? fallback).Distinct()];
+
+            var odd = new List<string>();
+            if (Values("numFmt", usual).Where(format => format != "decimal").ToList() is { Count: > 0 } formats)
+            {
+                odd.Add($"are shown as {string.Join(" or ", formats.Select(Shown))}");
+            }
+
+            if (Values("numStart", "1").Where(start => start != "1").ToList() is { Count: > 0 } starts)
+            {
+                odd.Add($"start at {string.Join(" or ", starts)}");
+            }
+
+            if (Values("numRestart", "continuous").Where(restart => restart != "continuous").ToList() is { Count: > 0 } restarts)
+            {
+                odd.Add($"restart {string.Join(" or ", restarts.Select(restart => restart == "eachPage" ? "on each page" : "in each section"))}");
+            }
+
+            if (odd.Count > 0)
+            {
+                kinds.Add($"{kind}s {string.Join(", ", odd)}");
+            }
+        }
+
+        return kinds.Count == 0 ? null
+            : $"Word shows other numbers than the marks, which count from 1 through the whole text: {string.Join("; ", kinds)}. "
+                + "Keep this in mind when the user names a note by its number, and go by the place in the text if in doubt.";
+    }
+
+    private static string Shown(string format) => format switch
+    {
+        "lowerRoman" => "i, ii, iii",
+        "upperRoman" => "I, II, III",
+        "lowerLetter" => "a, b, c",
+        "upperLetter" => "A, B, C",
+        "chicago" => "*, †, ‡",
+        _ => $"'{format}'",
+    };
 
     private static string Describe(WordComment comment, bool withBlock) =>
         $"{comment.Id} by {comment.Author}{(comment.Date.Length > 0 ? $", {comment.Date}" : "")}"

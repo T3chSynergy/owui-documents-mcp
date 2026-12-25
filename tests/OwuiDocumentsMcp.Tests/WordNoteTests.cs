@@ -499,6 +499,8 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Contains("[-Gestrichen-]Bleibt\n[4]", text, StringComparison.Ordinal);
         var overview = await server.ReadAsync("inspect_document", new { file });
         Assert.Contains("Footnotes:\n  [^1] Sieben\n  [^c1] Neun\n  [^2] Zwei\nEndnotes:\n  [^e1] Fünf\nNotes in deleted text [-…-]: 1.", overview, StringComparison.Ordinal);
+        // Endnoten zeigt Word als i, ii, iii, solange die Datei nichts anderes festlegt. Die Fußnoten zählen hier wie in Word.
+        Assert.Contains("Word shows other numbers than the marks, which count from 1 through the whole text: endnotes are shown as i, ii, iii. Keep", overview, StringComparison.Ordinal);
 
         var (answer, data) = await server.CreateAsync("create_docx", new
         {
@@ -512,6 +514,33 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.DoesNotContain("is now", answer.ToJsonString(), StringComparison.Ordinal);
         await server.RefuseAsync(
             "create_docx", new { filename = "x", template = file, change_footnotes = new Dictionary<string, string> { ["7"] = "Neu" } }, "has no note '7'. Its notes are 1, c1, 2, e1");
+    }
+
+    [Theory]
+    [InlineData("<w:numFmt w:val=\"lowerLetter\"/><w:numStart w:val=\"5\"/>", "", "", "footnotes are shown as a, b, c, start at 5; endnotes are shown as i, ii, iii.")]
+    [InlineData("", "<w:numRestart w:val=\"eachPage\"/>", "<w:numFmt w:val=\"decimal\"/>", "footnotes restart on each page.")]
+    [InlineData("<w:numRestart w:val=\"eachSect\"/>", "<w:numRestart w:val=\"continuous\"/>", "<w:numFmt w:val=\"decimal\"/>", null)]
+    [InlineData("", "", "<w:numFmt w:val=\"upperRoman\"/>", "endnotes are shown as I, II, III.")]
+    public async Task Other_numbers_in_word_are_named(string whole, string section, string endnotes, string? hint)
+    {
+        // Die Zeichen zählen von 1 an durch den Text. Zeigt Word etwas anderes, muss das Modell es wissen, wenn die Person eine Nummer nennt.
+        var original = ServerFixture.Word(
+            $"""<w:p><w:r><w:t>Erstens</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:endnoteReference w:id="3"/></w:r></w:p>""",
+            package =>
+            {
+                static XElement Node(string kind, string content) => Xml.Parse($"<w:{kind}Pr xmlns:w=\"{Ns.W}\">{content}</w:{kind}Pr>");
+                package.Tree("word/settings.xml").Add(Node("footnote", whole), Node("endnote", endnotes));
+                package.Tree("word/document.xml").Descendants(W + "sectPr").Last().AddFirst(Node("footnote", section));
+            });
+        var overview = await server.ReadAsync("inspect_document", new { file = server.OpenWebUi.Put("a", "zaehlung.docx", original) });
+        if (hint is null)
+        {
+            Assert.DoesNotContain("Word shows other numbers", overview, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains($"Word shows other numbers than the marks, which count from 1 through the whole text: {hint} Keep this in mind", overview, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -580,6 +609,11 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
     {
         var template = server.OpenWebUi.Put("a", "vertrag.docx", Sample());
         await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["7"] = "Neu" } }, "the document has no note '7'. Its notes are 1, e1");
+        // Manche Modelle wollen eine neue Fußnote über dieses Argument anlegen. Die Meldung sagt, wie es geht.
+        await server.RefuseAsync(
+            "create_docx",
+            new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["neu"] = "Neu" } },
+            "This argument only changes the text of existing notes. For a new footnote, write a mark such as [^new] at its place in the text and add a line '[^new]: text' to the same content or table cell.");
         await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["1"] = " " } }, "leave its [^1] out of the block");
         await server.RefuseAsync("create_docx", new { filename = "x", change_footnotes = new Dictionary<string, string> { ["2"] = "Neu" } }, "need a `template`");
 

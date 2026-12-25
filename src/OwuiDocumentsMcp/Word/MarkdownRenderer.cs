@@ -131,7 +131,7 @@ internal sealed partial class MarkdownRenderer(
 
         if (open.Count > 0 && isPossible)
         {
-            editor.Warnings.Add($"{Marks(open)} stays plain text, because it has no footnote text. A new footnote needs both in the same content: [^{open[0]}] in the text and a line '[^{open[0]}]: text of the footnote'. An existing one keeps the mark that read_docx shows.");
+            editor.Warnings.Add($"{Marks(open)} stays plain text, because it has no footnote text. A new footnote needs both in the same content or the same table cell: [^{open[0]}] in the text and a line '[^{open[0]}]: text of the footnote'. An existing one keeps the mark that read_docx shows.");
         }
 
         return Notes.Reference().Replace(rest, match =>

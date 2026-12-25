@@ -743,9 +743,17 @@ internal sealed partial class PresentationEditor
 
     internal void AddChart(SlideState slide, Box box, SlideChart input)
     {
-        if (input.Categories.Count == 0 || input.Series.Count == 0)
+        if (input.Categories.Count == 0)
         {
-            throw new DocumentException($"Slide {slide.Number}: a chart needs categories and at least one series.");
+            throw new DocumentException($"Slide {slide.Number}: the chart has no categories. Pass the labels in chart.categories, such as [\"Q1\", \"Q2\"], and one value for each in chart.series.");
+        }
+
+        if (input.Series.Count == 0)
+        {
+            // Kleine Modelle schicken hier öfter ein leeres Objekt. Das Beispiel zeigt die Form mit so vielen Werten, wie es Kategorien gibt.
+            var values = string.Join(", ", Enumerable.Range(1, Math.Min(input.Categories.Count, 4))) + (input.Categories.Count > 4 ? ", …" : "");
+            throw new DocumentException($"Slide {slide.Number}: the chart has no values, chart.series is empty. Pass one list of numbers for each series under its name, "
+                + $"with one number per category: {{\"Name of the series\": [{values}]}}.");
         }
 
         foreach (var (name, values) in input.Series.Where(entry => entry.Value.Count != input.Categories.Count))

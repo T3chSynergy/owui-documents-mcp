@@ -143,9 +143,31 @@ public sealed class PowerPointTests(ServerFixture server) : IClassFixture<Server
     [InlineData("""{"title": "x", "layout": "Nope"}""", "\"Title Only\"")]
     [InlineData("""{"title": "x", "placeholders": {"99": "a"}}""", "has no placeholder")]
     [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": {"s": [1, 2]}}}""", "2 values for 1")]
-    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": [{"name": "s", "values": [1]}]}}""", "chart.series: expected an object with the names as keys")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a", "b"], "series": {}}}""", "chart.series is empty. Pass one list of numbers for each series under its name, with one number per category: {\"Name of the series\": [1, 2]}.")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": [], "series": {"s": []}}}""", "the chart has no categories. Pass the labels in chart.categories")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": [[1]]}}""", "chart.series: expected an object with the names as keys")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": [{"name": "s", "values": [1], "color": "red"}]}}""", "chart.series: expected an object with the names as keys")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": [{"name": "s", "values": [1, "viel"]}]}}""", "chart.series.s[1]: expected a number")]
     public async Task Mistakes_are_explained(string slide, string hint) =>
         await server.RefuseAsync("create_pptx", JsonNode.Parse($$"""{"filename": "x", "slides": [{{slide}}] }""")!, hint);
+
+    [Fact]
+    public async Task Series_may_come_as_a_list_with_names()
+    {
+        // So schreiben es viele Diagrammbibliotheken, und kleine Modelle schicken es deshalb oft so.
+        static JsonNode Deck(string series) => JsonNode.Parse(
+            """{"filename": "x", "slides": [{"title": "T", "chart": {"type": "line", "categories": ["Q1", "Q2"], "series": SERIES}}]}""".Replace("SERIES", series, StringComparison.Ordinal))!;
+        var (asMap, _) = await server.CreateAsync("create_pptx", Deck("""{"2025": [1, 2], "Plan": [3, null]}"""));
+        var (asList, _) = await server.CreateAsync("create_pptx", Deck("""[{"values": [1, 2], "name": 2025}, {"label": "Plan", "data": [3, null]}]"""));
+        var text = await SlidesAsync(asList);
+        Assert.Contains("2025: 1, 2\n", text, StringComparison.Ordinal);
+        Assert.Contains("Plan: 3, -", text, StringComparison.Ordinal);
+        Assert.Equal(await SlidesAsync(asMap), text);
+
+        // Oder je Reihe ein Objekt mit ihrem Namen als Feld.
+        var (asMaps, _) = await server.CreateAsync("create_pptx", Deck("""[{"2025": [1, 2]}, {"Plan": [3, null]}]"""));
+        Assert.Equal(text, await SlidesAsync(asMaps));
+    }
 
     [Theory]
     [InlineData("- links\n- Text", "Title Only")]

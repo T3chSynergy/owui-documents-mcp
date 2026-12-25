@@ -150,9 +150,14 @@ internal static class Arguments
 
         if (value.ValueKind != JsonValueKind.Object)
         {
-            // Kleine Modelle schicken Einträge mit Namen gern als Liste, etwa [{"name": "2025", "values": [1, 2]}].
             var isMap = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>);
-            throw Problem(path, isMap && value.ValueKind == JsonValueKind.Array ? "expected an object with the names as keys, such as {\"name\": …}, not a list" : "expected an object");
+            if (isMap && value.ValueKind == JsonValueKind.Array)
+            {
+                return Named(value, type, path, choices)
+                    ?? throw Problem(path, "expected an object with the names as keys, such as {\"name\": …}, not a list");
+            }
+
+            throw Problem(path, "expected an object");
         }
 
         var fields = value.EnumerateObject().Select(field => (Name: Xml.Clean(field.Name), field.Value));
@@ -169,6 +174,39 @@ internal static class Arguments
         }
 
         return Fill(type, fields, path);
+    }
+
+    /// <summary>
+    /// Kleine Modelle schicken Reihen mit Namen gern als Liste, etwa [{"name": "2025", "values": [1, 2]}], wie es viele
+    /// Diagrammbibliotheken erwarten, oder als [{"2025": [1, 2]}]. Hat jeder Eintrag genau einen Namen und genau eine
+    /// Liste, ist eindeutig, was gemeint ist.
+    /// </summary>
+    private static IDictionary? Named(JsonElement list, Type type, string path, ChoicesAttribute? choices)
+    {
+        var entry = type.GetGenericArguments()[1];
+        if (!entry.IsGenericType || entry.GetGenericTypeDefinition() != typeof(List<>) || list.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var map = (IDictionary)Activator.CreateInstance(type)!;
+        foreach (var item in list.EnumerateArray())
+        {
+            var fields = item.ValueKind == JsonValueKind.Object ? item.EnumerateObject().ToList() : [];
+            var names = fields.FindAll(field => field.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number);
+            var lists = fields.FindAll(field => field.Value.ValueKind == JsonValueKind.Array);
+            if (lists.Count != 1 || names.Count != fields.Count - 1 || fields.Count > 2)
+            {
+                return null;
+            }
+
+            // Ohne eigenes Feld für den Namen ist der Name das Feld, unter dem die Liste steht.
+            var name = names.Count == 0 ? Xml.Clean(lists[0].Name)
+                : names[0].Value.ValueKind == JsonValueKind.String ? Text(names[0].Value, path) : names[0].Value.GetRawText();
+            map[name] = Entry(lists[0].Value, entry, $"{path}.{name}", choices);
+        }
+
+        return map;
     }
 
     private static object? Entry(JsonElement item, Type type, string path, ChoicesAttribute? choices) =>

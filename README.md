@@ -140,9 +140,11 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - **Fußnoten in Word:** Das Modell setzt neue Fußnoten und ändert den Text vorhandener Fuß- und Endnoten. Eine neue
   Fußnote besteht aus einem Absatz. Neue Endnoten legt es nicht an. In Kopf- und Fußzeilen und in Textfeldern gibt es
   keine Fußnoten, das ist in Word auch so. Enthält eine vorhandene Fußnote eine Tabelle, ändert das Modell darin nur
-  einzelne Wörter. Das Modell sieht die Fußnoten mit der Nummer, die Word anzeigt, und zählt dafür durch das ganze
-  Dokument. Beginnt Word die Zählung auf jeder Seite oder in jedem Abschnitt neu, oder steht eine Fußnote in Text, der
-  als gelöscht markiert ist, weichen die Nummern ab. Dann nennt man dem Modell besser die Stelle im Text.
+  einzelne Wörter. Das Modell sieht die Fußnoten mit der Nummer, die Word anzeigt, und zählt dafür von 1 an durch das
+  ganze Dokument. Zeigt Word etwas anderes, sagt der Server das dem Modell: wenn die Zählung auf jeder Seite oder in
+  jedem Abschnitt neu beginnt, nicht bei 1 anfängt, Buchstaben verwendet oder eine Fußnote in Text steht, der als
+  gelöscht markiert ist. Endnoten zeigt Word als i, ii, iii. In diesen Fällen nennt man dem Modell am besten die Stelle
+  im Text.
 - **Word bearbeiten:** Kopf- und Fußzeilen ändert das Modell nur über Platzhalter und das Ersetzen von Wörtern.
   Seitenränder, Hoch- und Querformat und die Formatvorlagen selbst bleiben, wie sie sind. Bekommt eine Tabelle eine
   Spalte mehr oder weniger, baut der Server sie neu. Ihre Formatvorlage bleibt, eigene Rahmen, Farben und
