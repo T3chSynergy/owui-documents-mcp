@@ -50,8 +50,8 @@ internal class ShapeEditInput
     [Description("In cm")]
     public double? Height { get; init; }
 
-    [Description("The complete new text, one line per paragraph as in read_pptx. Formatting stays. For a SmartArt one line per box, "
-        + "indented by two spaces per level. Other lines add or remove boxes")]
+    [Description("The complete new text, one line per paragraph as in read_pptx. Formatting stays. An empty line adds space above the next line. "
+        + "For a SmartArt one line per box, indented by two spaces per level. Other lines add or remove boxes")]
     public string? Text { get; init; }
 
     [Description("In points, for all text of the shape")]
@@ -106,6 +106,7 @@ internal sealed class SmartArtChangeInput
 internal sealed class FormatInput
 {
     [Description("Blocks to format, such as '4' or '7-9', as shown by read_docx for the template file")]
+    [SelectionText]
     public string? Blocks { get; init; }
 
     [Description("Format only these words, within `blocks` or in the whole document")]
@@ -153,6 +154,7 @@ internal sealed class SlideTableInput : TableDataInput
     public int? AfterColumn { get; init; }
 
     [Description("Columns to delete by number, such as '4' or '2-3'")]
+    [SelectionText]
     public string? DeleteColumns { get; init; }
 }
 
@@ -168,6 +170,7 @@ internal class TableDataInput
     public int? AfterRow { get; init; }
 
     [Description("Rows to delete, such as '4' or '6-8'")]
+    [SelectionText]
     public string? DeleteRows { get; init; }
 }
 
@@ -228,9 +231,11 @@ internal sealed class SheetInput
     public List<InsertColumnsInput>? InsertColumns { get; init; }
 
     [Description("Rows to delete, such as '4' or '6-8,12', as numbered in the template file")]
+    [SelectionText]
     public string? DeleteRows { get; init; }
 
     [Description("Columns to delete, such as 'C' or 'C,F-G', as named in the template file")]
+    [SelectionText]
     public string? DeleteColumns { get; init; }
 
     [Description("Rename the sheet. Formulas follow")]
@@ -279,7 +284,7 @@ internal sealed class SlideInput
     [Description("For title and section slides")]
     public string? Subtitle { get; init; }
 
-    [Description("Body text. One line per point, '- ' for bullets, two more spaces per level, **bold**")]
+    [Description("Body text. One line per point, '- ' for bullets, two more spaces per level, **bold**. An empty line between groups of lines adds space")]
     public string? Content { get; init; }
 
     [Description("Second column, same format as content")]

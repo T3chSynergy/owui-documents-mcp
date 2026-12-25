@@ -103,7 +103,7 @@ internal sealed class DocumentTools(
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
 
-            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `change_charts` and `change_smartart` change charts and SmartArt, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
+            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `change_charts` and `change_smartart` change charts and SmartArt, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `accept_changes` and `reject_changes` settle tracked changes that are already in the file. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {

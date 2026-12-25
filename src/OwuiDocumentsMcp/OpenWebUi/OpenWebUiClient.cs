@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -107,13 +108,14 @@ internal sealed partial class OpenWebUiClient(HttpClient http, IOptions<Document
         using var response = await SendAsync(HttpMethod.Get, $"api/v1/files/user/search?filename={pattern}&limit=50", token, null, cancel);
         await CheckAsync(response, "search your files", cancel);
         using var json = await JsonAsync(response, cancel);
-        var found = new List<(string Id, string Name)>();
+        var found = new List<(string Id, string Name, long Created)>();
         if (json.RootElement.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in json.RootElement.EnumerateArray())
             {
                 var title = item.TryGetProperty("meta", out var meta) ? TextIn(meta, "name") : null;
-                found.Add((TextIn(item, "id") ?? "", title ?? TextIn(item, "filename") ?? ""));
+                var created = item.TryGetProperty("created_at", out var time) && time.TryGetInt64(out var seconds) ? seconds : 0;
+                found.Add((TextIn(item, "id") ?? "", title ?? TextIn(item, "filename") ?? "", created));
             }
         }
 
@@ -124,10 +126,15 @@ internal sealed partial class OpenWebUiClient(HttpClient http, IOptions<Document
             1 => matches[0].Id,
             0 => throw new DocumentException(
                 $"No file named '{wanted}' found. Pass the file id from the attached_files block or from an earlier tool result."),
+            // Wer eine Datei mehrmals hochlädt, hat mehrere mit demselben Namen. Welche gemeint ist, weiß nur der Chat.
             _ => throw new DocumentException(
-                $"Several files match '{wanted}'. Pass one of these ids:\n{string.Join('\n', matches.Take(10).Select(file => $"- {file.Name}: {file.Id}"))}"),
+                $"Several files match '{wanted}'. Pass the file id instead of the name. The attached_files block and earlier tool results have the ids of the files in this chat. "
+                + $"Your files with this name, newest first:\n{string.Join('\n', matches.OrderByDescending(file => file.Created).Take(10).Select(file => $"- {file.Name}{Uploaded(file.Created)}: {file.Id}"))}"),
         };
     }
+
+    private static string Uploaded(long seconds) =>
+        seconds > 0 ? $", uploaded {DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "";
 
     public async Task<string> UploadAsync(string token, string name, byte[] data, string mimeType, CancellationToken cancel)
     {

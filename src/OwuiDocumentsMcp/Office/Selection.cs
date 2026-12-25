@@ -16,8 +16,7 @@ internal static class Selection
     public static List<int> All(string wanted, int total, string place, string things)
     {
         var numbers = new List<int>();
-        // Manche Modelle schreiben "[2, 3]" oder "2 – 5".
-        foreach (var part in wanted.Trim('[', ']', ' ').Replace(" ", "", StringComparison.Ordinal).Replace('–', '-').Replace(';', ',').Split(','))
+        foreach (var part in Tidy(wanted).Split(','))
         {
             var ends = part.Split('-');
             if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
@@ -37,6 +36,10 @@ internal static class Selection
         return numbers;
     }
 
+    /// <summary>Manche Modelle schreiben "[2, 3]", "2 – 5" oder eine Liste als Text: ["2-5", "8"].</summary>
+    public static string Tidy(string wanted) => string.Concat(wanted.Where(sign => sign is not ('[' or ']' or '"' or '\'' or ' ' or '\t' or '\n' or '\r')))
+        .Replace('–', '-').Replace(';', ',');
+
     /// <summary>Ein Inhalt für eine Zeile oder Spalte, die derselbe Aufruf löscht. Er wäre sonst ohne Hinweis verloren.</summary>
     /// <param name="place">Das Argument mit dem Inhalt.</param>
     /// <param name="line">Die gelöschte Zeile oder Spalte, z. B. "row 4".</param>
@@ -44,7 +47,13 @@ internal static class Selection
         $"{place} is in {line}, which this call deletes. All rows and columns are numbered as you read them, before anything is deleted or added. Correct the place, or leave it empty.");
 
     /// <summary>Nummern in Kurzform, z. B. "2-5, 8".</summary>
-    public static string Show(IEnumerable<int> numbers)
+    public static string Show(IEnumerable<int> numbers) => Start(numbers, int.MaxValue).Text;
+
+    /// <summary>
+    /// Wie <see cref="Show"/>, aber von sehr vielen Bereichen nur die ersten: Ein langes Dokument kann Hunderte haben, und
+    /// jeder kostet das Modell Platz. Dazu die Zahl der Nummern, die nicht mehr genannt sind.
+    /// </summary>
+    public static (string Text, int Left) Start(IEnumerable<int> numbers, int most = 30)
     {
         var ranges = new List<(int First, int Last)>();
         foreach (var number in numbers.Order())
@@ -59,6 +68,7 @@ internal static class Selection
             }
         }
 
-        return string.Join(", ", ranges.Select(range => range.First == range.Last ? $"{range.First}" : $"{range.First}-{range.Last}"));
+        var text = string.Join(", ", ranges.Take(most).Select(range => range.First == range.Last ? $"{range.First}" : $"{range.First}-{range.Last}"));
+        return (text, ranges.Skip(most).Sum(range => range.Last - range.First + 1));
     }
 }

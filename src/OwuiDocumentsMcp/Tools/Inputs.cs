@@ -45,6 +45,7 @@ internal sealed class ReadPptxInput
     public required string File { get; init; }
 
     [Description("Such as '3' or '2-5'. All if left out")]
+    [SelectionText]
     public string? Slides { get; init; }
 }
 
@@ -54,6 +55,7 @@ internal sealed class ViewSlidesInput
     public required string File { get; init; }
 
     [Description("Such as '3' or '2-5'. The first ones if left out")]
+    [SelectionText]
     public string? Slides { get; init; }
 }
 
@@ -92,6 +94,7 @@ internal sealed class CreateDocxInput
     public List<ReplaceBlocksInput>? ReplaceBlocks { get; init; }
 
     [Description("Blocks to delete, such as '4' or '7-9,12', as shown by read_docx for the template file")]
+    [SelectionText]
     public string? DeleteBlocks { get; init; }
 
     [Description("Existing blocks to move to another place")]
@@ -116,6 +119,14 @@ internal sealed class CreateDocxInput
         + "false writes them directly. Ask the user if it is unclear. If left out, the setting of the file applies")]
     public bool? TrackChanges { get; init; }
 
+    [Description("Accepts tracked changes that are already in the template file, shown by read_docx as [+…+] and [-…-]: 'all', or their blocks such as '4' or '7-9'")]
+    [SelectionText]
+    public string? AcceptChanges { get; init; }
+
+    [Description("Rejects tracked changes, same format. One call can do both: 'all' in one of the two covers every block the other does not name")]
+    [SelectionText]
+    public string? RejectChanges { get; init; }
+
     [Description("Comments in the margin of the document, for remarks, questions and reasons")]
     public List<CommentInput>? Comments { get; init; }
 
@@ -138,6 +149,7 @@ internal sealed class InsertInput
 internal sealed class ReplaceBlocksInput
 {
     [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    [SelectionText]
     public required string Blocks { get; init; }
 
     [Description("The complete new version as Markdown like `content`. Keep [image: …], [^1] and {REF …} from read_docx to keep these images, notes and fields")]
@@ -147,6 +159,7 @@ internal sealed class ReplaceBlocksInput
 internal sealed class MoveBlocksInput
 {
     [Description("Such as '4' or '7-9', as shown by read_docx for the template file")]
+    [SelectionText]
     public required string Blocks { get; init; }
 
     [Description("Number of the block they follow then. 0 for the very beginning")]
@@ -219,9 +232,11 @@ internal sealed class CreatePptxInput
     public Dictionary<string, string>? ReplaceImages { get; init; }
 
     [Description("Existing slides to delete, such as '4' or '2,5-7'. All slide numbers mean the template file as it is now")]
+    [SelectionText]
     public string? DeleteSlides { get; init; }
 
     [Description("New order of the existing slides, e.g. '1,3,2,4-9'. Names every slide that stays")]
+    [SelectionText]
     public string? SlideOrder { get; init; }
 
     [Description("Keep the existing slides of the template. Decided automatically if left out")]

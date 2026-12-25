@@ -52,6 +52,12 @@ internal sealed class ShapeText(PresentationEditor editor, PresentationEditor.Sl
                 // Auch Leerzeichen am Anfang des alten Textes sehen für das Modell wie eine Ebene aus.
                 isInPlace |= line.Kind == LineKind.Plain && margin == ShownMargin(paragraph) - edge;
                 _text.Rewrite(paragraph, line.Text);
+                // Den Abstand einer vorhandenen Zeile zeigt read_pptx nicht, er bleibt deshalb auch ohne Leerzeile.
+                // Steht schon ein leerer Absatz davor, ist das der Abstand.
+                if (line.StartsGroup && (old.IndexOf(paragraph) is not (> 0 and var place) || filled.Contains(old[place - 1])))
+                {
+                    PresentationEditor.SetGap(paragraph, startsGroup: true);
+                }
             }
             else
             {
@@ -59,6 +65,7 @@ internal sealed class ShapeText(PresentationEditor editor, PresentationEditor.Sl
                 var model = (keepsLevels ? null : result.LastOrDefault(node => LevelOf(node) == line.Level) ?? filled.Find(node => LevelOf(node) == line.Level)) ?? result.LastOrDefault() ?? filled[0];
                 paragraph = new XElement(model);
                 _text.Rewrite(paragraph, line.Text);
+                PresentationEditor.SetGap(paragraph, line.StartsGroup);
             }
 
             if (!isInPlace)
@@ -90,15 +97,17 @@ internal sealed class ShapeText(PresentationEditor editor, PresentationEditor.Sl
     {
         var rows = Xml.Clean(text).Split('\n').Where(row => !string.IsNullOrWhiteSpace(row)).ToList();
         var margin = rows.Select(MarginOf).DefaultIfEmpty().Min();
+        // Welche Zeilen nach einer Leerzeile eine neue Gruppe beginnen, zeigt nur der ganze Text.
+        var groups = SlideLine.Split(text).ConvertAll(line => line.StartsGroup);
         return
         [
-            .. rows.Select(row =>
+            .. rows.Select((row, index) =>
             {
-                var (level, line) = (Math.Min((MarginOf(row) - margin) / 2, 8), SlideLine.Split(row)[0]);
+                var (level, line) = (Math.Min((MarginOf(row) - margin) / 2, 8), SlideLine.Split(row)[0] with { StartsGroup = groups[index] });
                 // "1. Januar" oder "- 5 %" stand vielleicht schon so im Text und ist dann keine Liste.
                 var start = string.Join(' ', row.Replace("*", "", StringComparison.Ordinal).Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries).Take(2));
                 line = line.Kind != LineKind.Plain && old.Exists(text => text.Replace("*", "", StringComparison.Ordinal).Trim().StartsWith(start, StringComparison.Ordinal))
-                    ? new SlideLine(row.Trim(), level, LineKind.Plain)
+                    ? new SlideLine(row.Trim(), level, LineKind.Plain) { StartsGroup = line.StartsGroup }
                     : line with { Level = level };
                 return (line, MarginOf(row) - margin);
             }),

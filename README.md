@@ -24,7 +24,8 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
   Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und
   Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
-  in Word einzeln annimmt oder ablehnt. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
+  in Word einzeln annimmt oder ablehnt. Überarbeitungen, die schon im Dokument stehen, nimmt es an oder lehnt sie ab,
+  alle auf einmal oder Absatz für Absatz. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
 
 ## Funktionsweise
 
@@ -60,6 +61,7 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Ergänze im angehängten Konzept nach dem Kapitel Datensicherung einen Abschnitt zur Wiederherstellung.“
 - „Prüfe den angehängten Vertragsentwurf. Schreib Rückfragen als Kommentar und markiere deine Korrekturen.“
 - „Was zeigen die Bildschirmfotos in der angehängten Anleitung? Ergänze danach ein Ablaufdiagramm der Schritte.“
+- „Nimm im Vertragsentwurf alle Änderungen an. Nur die im Abschnitt Haftung lehnst du ab.“
 - „Kürze im Konzept das Kapitel Betrieb auf die Hälfte, schieb es hinter die Kosten und lösche den Anhang.“
 - „Mach aus dem Protokoll eine Präsentation mit fünf Folien im Design der angehängten Datei.“
 - „Sieh dir die Folien an. Wo ist zu viel Text, und was ist schlecht lesbar? Korrigiere das.“
@@ -76,13 +78,17 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 | `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten, SmartArt und Notizen |
 | `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
 | `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
-| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen, Diagramme, SmartArt und Bilder ändern, mit Überarbeitungen und Kommentaren |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen, Diagramme, SmartArt und Bilder ändern, Änderungen markieren, vorhandene Überarbeitungen annehmen oder ablehnen, Kommentare schreiben |
 | `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie: Zellen ändern, Zeilen, Spalten und Blätter einfügen und löschen, Blätter umbenennen und ordnen |
 | `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, verdoppeln, ordnen und löschen, Formen verschieben, beschriften und löschen, Tabellen, Diagramme und SmartArt ändern, Bilder tauschen |
 
 Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
 Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
 Open WebUI muss bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
+
+Die Beschreibungen der zehn Werkzeuge sind zusammen rund 32.000 Zeichen lang. Mit den eigenen Werkzeugen von Open WebUI
+begann eine Anfrage im Test mit 15.000 bis 20.000 Token. Bei lokal betriebenen Modellen muss das Kontextfenster dafür
+groß genug eingestellt sein.
 
 ## Vorlagen
 
@@ -116,13 +122,32 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Pivot-Tabelle, eine Datentabelle oder eine mehrzellige Matrixformel zerschneiden würden. Zahlen vorhandener Diagramme
   ändern sich in Excel über ihre Zellen. SmartArt in Excel-Dateien ändert das Modell nicht.
 - **Diagramme in Word und PowerPoint:** Holt ein Diagramm seine Zahlen aus einer verknüpften Excel-Datei, ändert der
-  Server sie nicht. In Punkt-, Blasen- und Kursdiagrammen ändert das Modell Werte, fügt aber keine Reihen hinzu.
+  Server sie nicht. In Punkt-, Blasen- und Kursdiagrammen ändert das Modell Werte, fügt aber keine Reihen hinzu. Typ,
+  Farben und Achsen eines vorhandenen Diagramms bleiben, wie sie sind.
 - **SmartArt:** Fügt das Modell Felder hinzu oder entfernt welche, ordnet Office die Grafik beim Öffnen neu an. Bis man
   die Datei in Word oder PowerPoint gespeichert hat, zeigen `view_slides` und andere Vorschauen sie nicht. Neue SmartArt
   legt das Modell nicht an.
 - **Folien verdoppeln:** Kommentare zur Folie bleiben beim Original.
 - **Überarbeitungen in Word:** Änderungen an Diagrammen und SmartArt kann Word nicht nachverfolgen. Der Server schreibt
   sie direkt ins Dokument und sagt das dem Modell.
+- **Überarbeitungen annehmen und ablehnen:** Das Modell entscheidet über ganze Absätze und Tabellen, nicht über einzelne
+  Wörter darin. Eine Verschiebung gilt als Ganzes. Überarbeitungen in Kopf- und Fußzeilen erreicht es nur mit „alle“.
+  Überarbeitungen an verbundenen Tabellenzellen und in Formeln lässt der Server stehen und nennt sie dem Modell, über
+  sie entscheidet man in Word.
+- **Word bearbeiten:** Neue Fußnoten legt das Modell nicht an, und den Text vorhandener Fußnoten ändert es nicht. Kopf-
+  und Fußzeilen ändert es nur über Platzhalter und das Ersetzen von Wörtern. Seitenränder, Hoch- und Querformat und
+  die Formatvorlagen selbst bleiben, wie sie sind. Bekommt eine Tabelle eine Spalte mehr oder weniger, baut der Server
+  sie neu. Ihre Formatvorlage bleibt, eigene Rahmen, Farben und Spaltenbreiten gehen verloren. Neue Diagramme kommen in
+  Word als Bild.
+- **PowerPoint bearbeiten:** Auf einer vorhandenen Folie ergänzt das Modell nichts Neues, also kein Textfeld, Bild,
+  Diagramm und keine Tabelle. Es ändert, was da ist, oder legt eine neue Folie an. Farben und Füllungen von Formen und
+  das Layout einer vorhandenen Folie ändert es nicht, Notizen nur über das Ersetzen von Wörtern.
+- **Excel gestalten:** Es gibt Zahlenformate, Spaltenbreiten und sechs feste Formate wie Kopfzeile oder Summe. Freie
+  Farben und Rahmen, verbundene Zellen, bedingte Formate, Eingaberegeln und Namen legt das Modell nicht an. Es sortiert
+  nicht und kopiert kein Blatt. Ein vorhandenes Diagramm löscht es nur zusammen mit seinem Blatt.
+- **Mehrere Dateien:** Folien, Blätter oder Kapitel aus einer zweiten Datei übernimmt das Modell nicht. Es liest sie und
+  schreibt sie neu. Eine Ausgabe als PDF gibt es nicht.
+- Jede Änderung ergibt eine neue Datei in Open WebUI. Nach mehreren Korrekturen liegen dort auch die Zwischenstände.
 - Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
   schreibt aber keine.
 - **Bilder:** Bilder in den Windows-Formaten EMF und WMF und als TIFF kann der Server dem Modell nicht zeigen. In
@@ -132,8 +157,8 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   aus Open WebUI überträgt das Modell, indem es ihn als Mermaid oder SVG nachzeichnet.
 - **Folien als Bild:** Der Server zeichnet sie selbst, ohne PowerPoint. Layout, Farben, Text, Tabellen und Diagramme sind
   nah am Original, Zeilenumbrüche können leicht abweichen. Es fehlen Animationen, 3D und die meisten Effekte. Was der
-  Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Word und Excel
-  zeigt er nicht als Bild.
+  Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Fehlt ihm eine
+  Schrift, nimmt er eine ähnliche und sagt das dem Modell. Word und Excel zeigt er nicht als Bild.
 - **Vorschau in Open WebUI:** Sie zeigt Präsentationen nur vereinfacht. Farben und Ausrichtung aus dem Folienmaster,
   Aufzählungszeichen und manche Diagramme fehlen dort, lange Überschriften sind abgeschnitten. Maßgeblich ist die
   heruntergeladene Datei in PowerPoint.

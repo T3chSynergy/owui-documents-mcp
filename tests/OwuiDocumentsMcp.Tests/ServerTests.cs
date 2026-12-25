@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClosedXML.Excel;
+using OwuiDocumentsMcp.Office;
 
 namespace OwuiDocumentsMcp.Tests;
 
@@ -115,8 +116,13 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
             Assert.Contains("\"x\"", await server.ReadAsync("read_xlsx", new { file = reference }), StringComparison.Ordinal);
         }
 
-        server.OpenWebUi.Put("a", "Über uns.xlsx", []);
-        await server.RefuseAsync("read_xlsx", new { file = "Über uns.xlsx" }, id);
+        // Dieselbe Datei noch einmal hochgeladen: Der Name reicht nicht mehr, die Meldung nennt beide mit Zeitpunkt.
+        var later = server.OpenWebUi.Put("a", "Über uns.xlsx", [], new DateTimeOffset(2026, 3, 4, 9, 30, 0, TimeSpan.Zero));
+        await server.RefuseAsync(
+            "read_xlsx",
+            new { file = "Über uns.xlsx" },
+            $"newest first:\n- Über uns.xlsx, uploaded 2026-03-04 09:30 UTC: {later}\n- Über uns.xlsx, uploaded 2026-01-01 08:00 UTC: {id}");
+        await server.RefuseAsync("read_xlsx", new { file = "Über uns.xlsx" }, "Pass the file id instead of the name. The attached_files block");
     }
 
     [Fact]
@@ -191,6 +197,14 @@ public sealed class ServerTests(ServerFixture server) : IClassFixture<ServerFixt
 
         (answer, _) = await server.CreateAsync("create_docx", new { filename = "B", template = "Geschäftsbrief", content = "Text" });
         Assert.Contains("betreff", answer["placeholders_without_value"]!.AsArray().Select(name => (string?)name));
+
+        // Ein Wert darf auch unter dem ganzen Namen des Platzhalters stehen und gilt dann nicht als überzählig.
+        var flat = new Dictionary<string, object> { ["empfaenger.name"] = "Musterbau GmbH", ["empfaenger"] = new { strasse = "Weg 1" }, ["unbekannt.feld"] = "x" };
+        (answer, data) = await server.CreateAsync("create_docx", new { filename = "B", template = "Geschäftsbrief", values = flat });
+        Assert.Equal(["unbekannt.feld"], answer["values_without_placeholder"]!.AsArray().Select(name => (string?)name));
+        var letter = Package.Load(data).Tree("word/document.xml").Descendants(Ns.W + "t").TextOf();
+        Assert.Contains("Musterbau GmbH", letter, StringComparison.Ordinal);
+        Assert.Contains("Weg 1", letter, StringComparison.Ordinal);
         (answer, _) = await server.CreateAsync("create_pptx", new { filename = "C", template = "praesentation", slides = new[] { new { title = "Neu" } } });
         Assert.Contains("were left out", (string?)answer["notes"]![0], StringComparison.Ordinal);
     }

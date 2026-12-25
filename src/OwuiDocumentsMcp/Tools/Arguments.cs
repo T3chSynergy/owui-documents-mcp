@@ -13,6 +13,10 @@ namespace OwuiDocumentsMcp.Tools;
 [AttributeUsage(AttributeTargets.Property)]
 internal sealed class AnyValueAttribute : Attribute;
 
+/// <summary>Kennzeichnet eine Auswahl wie "2-5,8". Modelle schicken sie oft als Liste, etwa ["2-5", 8].</summary>
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class SelectionTextAttribute : Attribute;
+
 /// <summary>
 /// Übersetzt die Argumente eines Werkzeugaufrufs in C#-Objekte und beschreibt sie als Schema. Nachsichtig bei
 /// Eigenheiten kleiner Modelle (Zahlen als Text, Listen als JSON-Text), sonst mit Meldungen, die das Modell versteht.
@@ -44,7 +48,9 @@ internal static class Arguments
                 continue;
             }
 
-            property.SetValue(target, Read(value, property.PropertyType, place, property.GetCustomAttribute<ChoicesAttribute>()));
+            property.SetValue(target, value.ValueKind == JsonValueKind.Array && property.IsDefined(typeof(SelectionTextAttribute))
+                ? Joined(value, place)
+                : Read(value, property.PropertyType, place, property.GetCustomAttribute<ChoicesAttribute>()));
             given.Add(property);
         }
 
@@ -54,6 +60,14 @@ internal static class Arguments
     }
 
     private static DocumentException Problem(string place, string text) => new($"Invalid arguments. {place}: {text}.");
+
+    /// <summary>Eine Auswahl, die als Liste kam, in der Schreibweise des Arguments: aus ["6-9", 12] wird "6-9,12".</summary>
+    private static string Joined(JsonElement list, string path) => string.Join(',', list.EnumerateArray().Select((item, index) => item.ValueKind switch
+    {
+        JsonValueKind.String => Text(item, $"{path}[{index}]"),
+        JsonValueKind.Number => item.GetRawText(),
+        _ => throw Problem($"{path}[{index}]", "expected a number or a range such as '2-5'"),
+    }));
 
     private static object? Read(JsonElement value, Type type, string path, ChoicesAttribute? choices)
     {

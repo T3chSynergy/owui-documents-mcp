@@ -47,6 +47,23 @@ public sealed class ExcelTests(ServerFixture server) : IClassFixture<ServerFixtu
 
     private static object Sheet(string name, object cells) => new { name, cells };
 
+    [Theory]
+    [InlineData(5, 3, "All rows:")]
+    [InlineData(12, 3, "First rows (7 more rows follow, read_xlsx shows them):")]
+    [InlineData(2, 30, "First rows (4 more columns follow, read_xlsx shows them):")]
+    [InlineData(40, 28, "First rows (35 more rows and 2 more columns follow, read_xlsx shows them):")]
+    public async Task Inspect_says_how_much_of_a_sheet_it_shows(int rows, int columns, string label)
+    {
+        var file = server.OpenWebUi.Put("a", "lang.xlsx", Workbook(book =>
+        {
+            var sheet = book.AddWorksheet("Daten");
+            sheet.Cell(1, 1).Value = "Anfang";
+            sheet.Cell(rows, columns).Value = "Ende";
+        }));
+        var text = await server.ReadAsync("inspect_document", new { file });
+        Assert.Contains($"\n{label}\n", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Inspect_shows_what_text_hides()
     {

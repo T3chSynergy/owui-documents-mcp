@@ -108,6 +108,28 @@ public sealed class PowerPointTests(ServerFixture server) : IClassFixture<Server
     }
 
     [Fact]
+    public async Task Empty_lines_between_groups_become_space()
+    {
+        var slides = new[]
+        {
+            new { title = "Gruppen", content = "Heute\n- a\n- b\n\nMorgen\n- c\n\n\nSpäter" },
+            // Eine Leerzeile nach jeder Zeile ist nur die Gewohnheit aus Markdown.
+            new { title = "Markdown", content = "eins\n\nzwei\n\ndrei" },
+        };
+        var (answer, data) = await server.CreateAsync("create_pptx", new { filename = "x", slides });
+        var package = Package.Load(data);
+        static List<XElement> Body(XElement slide) => [.. slide.Descendants(P + "sp").Single(shape => shape.Descendants(A + "t").Any(text => text.Value is "Heute" or "eins")).Descendants(A + "p")];
+        static IEnumerable<string> Spaced(List<XElement> body) => body.Where(paragraph => paragraph.Element(A + "pPr")?.Element(A + "spcBef") is not null).Select(paragraph => paragraph.Value);
+
+        var groups = Body(package.Tree("ppt/slides/slide1.xml"));
+        Assert.Equal(["Heute", "a", "b", "Morgen", "c", "Später"], groups.Select(paragraph => paragraph.Value)); // Kein leerer Absatz
+        Assert.Equal(["Morgen", "Später"], Spaced(groups));
+        Assert.All(groups.Descendants(A + "spcPct"), space => Assert.Equal("100000", space.Get("val")));
+        Assert.Empty(Spaced(Body(package.Tree("ppt/slides/slide2.xml"))));
+        Assert.Null(answer["warnings"]);
+    }
+
+    [Fact]
     public async Task Long_text_shrinks_and_warns()
     {
         var content = string.Join('\n', Enumerable.Repeat("- viel Text viel Text viel Text", 60));

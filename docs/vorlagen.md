@@ -20,6 +20,9 @@ Platzhalter schreibt man direkt in die Datei. Sie behalten die Formatierung ihre
 | `{{positionen.#}}` | laufende Nummer des Eintrags |
 | `{{content}}` | nur Word: Hier kommt der frei formulierte Text hin |
 
+Den Wert für `{{kunde.name}}` gibt das Modell als Gruppe `kunde` mit dem Eintrag `name` an oder direkt unter dem
+ganzen Namen `kunde.name`. Beides gilt.
+
 In Excel wandern Formeln, Summen, Diagramme und bedingte Formate mit, wenn Zeilen dazukommen. Steht ein Platzhalter
 allein in einer Zelle, werden Zahlen und Daten als echte Werte eingetragen. In Word lassen sich außerdem
 Inhaltssteuerelemente über ihren Titel oder ihr Tag füllen.

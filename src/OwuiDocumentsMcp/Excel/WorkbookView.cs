@@ -126,8 +126,11 @@ internal sealed class WorkbookView(WorkbookContent book)
         if (sheet.Used is { } used)
         {
             lines.Add($"## Sheet \"{sheet.Name}\"{state}: content in {used}");
-            lines.Add("First rows:");
             var first = new Area(used.Top, used.Left, Math.Min(used.Top + 4, used.Bottom), Math.Min(used.Right, used.Left + 25));
+            // Ohne die Angabe hält ein Modell die ersten Zeilen leicht für das ganze Blatt.
+            var rest = new[] { (Count: used.Bottom - first.Bottom, Name: "rows"), (Count: used.Right - first.Right, Name: "columns") }
+                .Where(more => more.Count > 0).Select(more => $"{more.Count} more {more.Name}").ToList();
+            lines.Add(rest.Count == 0 ? "All rows:" : $"First rows ({string.Join(" and ", rest)} follow, read_xlsx shows them):");
             lines.AddRange(Rows(sheet, first, showFormats: false, limit: null).Lines);
         }
         else

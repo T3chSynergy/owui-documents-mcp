@@ -12,14 +12,15 @@ internal sealed partial class FakeOpenWebUi : HttpMessageHandler
 {
     private static readonly Dictionary<string, string> Users = new() { ["Bearer token-a"] = "a", ["Bearer token-b"] = "b" };
 
-    public ConcurrentDictionary<string, (string Owner, string Name, byte[] Data)> Files { get; } = [];
+    public ConcurrentDictionary<string, (string Owner, string Name, byte[] Data, long Created)> Files { get; } = [];
 
     public ConcurrentQueue<string> Requests { get; } = [];
 
-    public string Put(string owner, string name, byte[] data)
+    /// <summary>Legt eine Datei ab, auf Wunsch mit dem Zeitpunkt, zu dem sie hochgeladen wurde.</summary>
+    public string Put(string owner, string name, byte[] data, DateTimeOffset? uploaded = null)
     {
         var id = Guid.NewGuid().ToString();
-        Files[id] = (owner, name, data);
+        Files[id] = (owner, name, data, (uploaded ?? new DateTimeOffset(2026, 1, 1, 8, 0, 0, TimeSpan.Zero)).ToUnixTimeSeconds());
         return id;
     }
 
@@ -46,7 +47,7 @@ internal sealed partial class FakeOpenWebUi : HttpMessageHandler
         {
             var wanted = query["filename"]!.Trim('*');
             return Json(Files.Where(file => file.Value.Owner == user && file.Value.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase))
-                .Select(file => new { id = file.Key, filename = file.Value.Name, meta = new { name = file.Value.Name } }));
+                .Select(file => new { id = file.Key, filename = file.Value.Name, meta = new { name = file.Value.Name }, created_at = file.Value.Created }));
         }
 
         if (path == "/api/v1/files/" && request.Method == HttpMethod.Post)

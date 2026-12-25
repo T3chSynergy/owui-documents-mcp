@@ -256,6 +256,13 @@ public sealed class GraphicEditTests(ServerFixture server) : IClassFixture<Serve
         await RefuseAsync("pptx", file, """{"change_shapes": [{"slide": 1, "shape": "Zahlen", "table": {"delete_rows": "1-4"}}]}""", "Use delete to remove the table");
         await RefuseAsync("pptx", file, """{"change_shapes": [{"slide": 1, "shape": "Zahlen", "table": {"add_rows": [["x", 5, 6]], "after_row": 2}}]}""", "'x' would be part of a merged cell");
         await RefuseAsync("pptx", file, """{"change_shapes": [{"slide": 1, "shape": "Zahlen", "text": "x"}]}""", "takes no text. Use `table`.");
+
+        // Eine Spalte, Zeile für Zeile geschrieben, ergäbe vier Spalten mit je einer Überschrift.
+        await RefuseAsync(
+            "pptx", file, """{"change_shapes": [{"slide": 1, "shape": "Zahlen", "table": {"add_columns": [["2027"], [9], [10], [19]]}}]}""",
+            "add_columns has 4 columns with one value each, and the table has 4 rows. This looks like one column written row by row.");
+        var (_, _, narrow) = await EditAsync("pptx", file, """{"change_shapes": [{"slide": 1, "shape": "Zahlen", "table": {"add_columns": [["2027"], ["2028"]], "delete_columns": [2, "3"]}}]}""");
+        Assert.Equal("| **Bereich** | **2027** | **2028** |", (await RowsAsync(narrow))[0]);
     }
 
     // Kopien

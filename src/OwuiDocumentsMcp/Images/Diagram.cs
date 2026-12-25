@@ -50,6 +50,28 @@ internal static partial class Diagram
     public static bool IsCode(string text) =>
         text.TrimStart() is ['<' or '`', ..] || text.Trim().Contains('\n', StringComparison.Ordinal) || text.Contains("--", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Kleine Modelle schreiben ein Diagramm manchmal wie ein Bild: ![Titel](```mermaid … ```). Markdown kennt das nicht,
+    /// der Code stünde als Text im Dokument. Daraus wird der Codeblock, der gemeint war, mit dem Titel als Beschreibung.
+    /// </summary>
+    public static string Unwrap(string markdown)
+    {
+        if (!markdown.Contains("](`", StringComparison.Ordinal))
+        {
+            return markdown;
+        }
+
+        try
+        {
+            return AsImage().Replace(markdown, match =>
+                $"\n\n```{match.Groups[2].Value.ToLowerInvariant()} {match.Groups[1].Value.Replace("`", "", StringComparison.Ordinal).Trim()}\n{match.Groups[3].Value.Trim('\n')}\n```\n\n");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return markdown; // Viele Anfänge ohne Ende: Der Text bleibt, wie er kam.
+        }
+    }
+
     /// <param name="source">Mermaid oder SVG.</param>
     /// <param name="language">Sprache des Dokuments, z. B. de-DE.</param>
     public static byte[] Draw(string source, string language)
@@ -150,4 +172,7 @@ internal static partial class Diagram
     /// <summary>Manche Modelle schicken die Zeichen des Codeblocks mit.</summary>
     [GeneratedRegex(@"^\s*```\w*[^\n]*\n(.*?)\n?```\s*$", RegexOptions.Singleline)]
     private static partial Regex Fence();
+
+    [GeneratedRegex(@"!\[([^\]\n]*)\]\(\s*`{3,}[ \t]*(mermaid|svg)\b[^\n]*\n(.*?)\n?[ \t]*`{3,}\s*\)", RegexOptions.Singleline | RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex AsImage();
 }

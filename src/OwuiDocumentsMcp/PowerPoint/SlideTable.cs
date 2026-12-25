@@ -75,6 +75,14 @@ internal sealed partial class SlideTable
 
         if (change.AddColumns is { Count: > 0 } more)
         {
+            // Kleine Modelle schreiben eine neue Spalte gern Zeile für Zeile: [["Q4"], ["43"], ["54"]].
+            if (more.Count > 1 && more.Count == Rows.Count && more.TrueForAll(values => values.Count == 1))
+            {
+                throw new DocumentException(
+                    $"{_place}.add_columns has {more.Count} columns with one value each, and the table has {more.Count} rows. This looks like one column written row by row. "
+                    + "Write one list per new column, with a value for every row: [[\"heading\", \"row 2\", \"row 3\"]]. If you do mean columns that only have a heading, give them \"\" for the other rows.");
+            }
+
             AddColumns(rows, columns, more, Position(change.AfterColumn, columns.Count, "after_column"));
         }
 
