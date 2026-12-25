@@ -238,10 +238,11 @@ internal sealed partial class Removal(WordParts parts, Func<Revisions?> revision
     }
 
     /// <summary>Entfernt Kommentare, Fußnoten und Bilder, auf die nach allen Änderungen nichts mehr verweist.</summary>
-    public void CleanUp()
+    /// <param name="isTextGone">Ob Text auch dann verschwand, wenn Änderungen markiert werden, etwa durch eine angenommene Löschung.</param>
+    public void CleanUp(bool isTextGone = false)
     {
         WarnAboutReferences();
-        if (revisions() is not null)
+        if (revisions() is not null && !isTextGone)
         {
             return; // Als gelöscht markierter Text steht noch im Dokument.
         }

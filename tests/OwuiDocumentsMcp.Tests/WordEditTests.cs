@@ -52,6 +52,15 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Equal(Review.Show(Body(original)), Review.Show(rejected));
         Review.Accept(accepted);
         Assert.Equal(Review.Show(Body(direct)).Select(WithoutIds), Review.Show(accepted).Select(WithoutIds));
+
+        // Der Server selbst kommt beim Ablehnen und Annehmen zum selben Ergebnis.
+        var marked = server.OpenWebUi.Put("a", "markiert.docx", tracked);
+        foreach (var (verdict, expected) in new[] { ("reject_changes", rejected), ("accept_changes", accepted) })
+        {
+            var (_, resolved) = await server.CreateAsync("create_docx", new JsonObject { ["filename"] = "fertig", ["template"] = marked, [verdict] = "all" });
+            Assert.Equal(Review.Show(expected).Select(WithoutIds), Review.Show(Body(resolved)).Select(WithoutIds));
+        }
+
         return (Body(direct), answer);
 
         static string WithoutIds(string line) => Regex.Replace(line, " (id|r:embed)=\"[^\"]*\"", "");
@@ -233,6 +242,23 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Theory]
+    [InlineData("\"3-4\"")]
+    [InlineData("\"3,4\"")]
+    [InlineData("\"3 – 4\"")]
+    [InlineData("\"[3, 4]\"")]
+    [InlineData("\"[\\\"3-4\\\"]\"")]
+    [InlineData("[3, 4]")]
+    [InlineData("[\"3\", \"4\"]")]
+    [InlineData("[\"3-4\"]")]
+    public async Task A_selection_may_be_text_or_a_list(string blocks)
+    {
+        // Was ein Modell schreibt, wenn es mehrere Blöcke meint, ist nicht einheitlich. Gemeint ist immer dasselbe.
+        var (body, _) = await EditAsync(ServerFixture.Word(Handbook), $$"""{"delete_blocks": {{blocks}}}""");
+        Assert.DoesNotContain(Texts(body), text => text.Contains("Band", StringComparison.Ordinal) || text.Contains("Protokoll", StringComparison.Ordinal));
+        Assert.Equal(6, Texts(body).Count());
+    }
+
+    [Theory]
     [InlineData("""{"delete_blocks": "9"}""", "8")]
     [InlineData("""{"delete_blocks": "2", "replace_blocks": [{"blocks": "2-3", "content": "x"}]}""", "2")]
     [InlineData("""{"move_blocks": [{"blocks": "2-4", "after_block": 3}]}""", "after_block")]
@@ -245,6 +271,9 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
     [InlineData("""{"format": [{"blocks": "2", "style": "Gibt es nicht"}]}""", "Heading 1")]
     [InlineData("""{"replace_images": {"image9.png": ""}}""", "image9.png")]
     [InlineData("""{"delete_blocks": "1", "keep_template_content": false}""", "keep_template_content")]
+    [InlineData("""{"content": "## Neu\n\nEin Absatz.", "insert": [{"after_block": 2, "content": "## Neu\nEin Absatz."}]}""", "insert[0].content repeats `content`")]
+    [InlineData("""{"content": "Ein Absatz.", "replace_blocks": [{"blocks": "3", "content": "Ein **Absatz**."}]}""", "replace_blocks[0].content repeats `content`")]
+    [InlineData("""{"delete_blocks": [{"from": 2}]}""", "delete_blocks[0]: expected a number or a range such as '2-5'")]
     public async Task Mistakes_are_explained(string changes, string hint)
     {
         var call = JsonNode.Parse(changes)!;

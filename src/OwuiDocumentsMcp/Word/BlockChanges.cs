@@ -195,9 +195,20 @@ internal sealed class BlockChanges(WordEditor editor)
             new TableChanges(editor).Change(table, change, place);
         }
 
-        foreach (var (_, number, blocks, markdown) in _replaced)
+        foreach (var (place, number, blocks, markdown) in _replaced)
         {
+            // Stehen die Blöcke nebeneinander, lässt sich danach sagen, ob sich überhaupt etwas geändert hat.
+            var (parent, before, after) = (blocks[0].Parent!, blocks[0].PreviousNode, blocks[^1].NextNode);
+            var isRun = blocks.TrueForAll(block => block.Parent == parent) && blocks.Zip(blocks.Skip(1)).All(pair => pair.First.NextNode == pair.Second);
+            string Text() => string.Concat((before is null ? parent.Nodes() : before.NodesAfterSelf()).TakeWhile(node => node != after).Select(node => node.ToString(SaveOptions.DisableFormatting)));
+            var old = isRun ? Text() : null;
+            var isRevised = blocks.Exists(ChangeReview.IsIn);
             Exchange(blocks, markdown, number);
+            if (old is not null && old == Text())
+            {
+                editor.Warnings.Add($"{place}: the content says the same as the block does now, so nothing was changed."
+                    + (isRevised ? " To accept or reject its tracked changes, use accept_changes or reject_changes." : ""));
+            }
         }
 
         foreach (var (blocks, target) in _moved)

@@ -97,7 +97,7 @@ internal sealed partial class SheetEditor
     {
         var columns = new SortedSet<int>();
         var last = LastLine(isColumn: true);
-        foreach (var part in text.Trim('[', ']', ' ').Replace('–', '-').Replace(':', '-').Replace(';', ',').Split(','))
+        foreach (var part in Selection.Tidy(text).Replace(':', '-').Split(','))
         {
             var ends = part.Split('-').Select(end => ColumnIn(end, "delete_columns")).ToList();
             if (ends.Count > 2 || ends.Contains(0) || ends[0] > ends[^1])

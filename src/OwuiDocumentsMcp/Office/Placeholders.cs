@@ -156,7 +156,9 @@ internal sealed class Values(IReadOnlyDictionary<string, object?>? data)
         var found = Walk(_data, token, out value);
         if (found)
         {
+            // Der Wert kann auch unter dem ganzen Namen stehen, etwa "kunde.ort".
             _used.Add(head);
+            _used.Add(token.Trim());
         }
 
         return found;

@@ -186,6 +186,27 @@ public sealed class ImageTests(ServerFixture server) : IClassFixture<ServerFixtu
     }
 
     [Fact]
+    public async Task Diagrams_written_like_an_image_are_drawn_too()
+    {
+        // So schrieb es ein kleines Modell im Test: der Codeblock als Ziel eines Bildes. Markdown kennt das nicht.
+        var content = $"Davor\n\n![Ablauf der Störung](```mermaid\n{Flowchart}\n```)\n\nDanach mit ![Logo](```svg\n<svg viewBox=\"0 0 9 9\"><circle cx=\"4\" cy=\"4\" r=\"3\"/></svg>\n```) im Satz";
+        var (_, data) = await server.CreateAsync("create_docx", new { filename = "x", content });
+        var body = Package.Load(data).Tree("word/document.xml");
+        Assert.Equal(["Ablauf der Störung", "Logo"], body.Descendants(Ns.Wp + "docPr").Select(node => node.Get("descr")));
+        // Ein Diagramm steht in Word für sich, auch wenn es mitten im Satz geschrieben war.
+        Assert.Equal(["Davor", "", "Danach mit", "", "im Satz"], body.Descendants(Ns.W + "p").Select(paragraph => paragraph.Descendants(Ns.W + "t").TextOf()));
+
+        // Ein Bild mit einer Datei-ID als Ziel und ein Codeblock im Text bleiben, was sie sind.
+        Assert.Equal("Text ![a](`code`) und ![b](x.png)", Diagram.Unwrap("Text ![a](`code`) und ![b](x.png)"));
+
+        // Sehr viele Anfänge ohne Ende halten den Server nicht auf.
+        var clock = Stopwatch.StartNew();
+        var open = string.Concat(Enumerable.Repeat("![a](```mermaid\n", 100_000));
+        Assert.Equal(open, Diagram.Unwrap(open));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"{clock.Elapsed}");
+    }
+
+    [Fact]
     public async Task Slides_take_diagrams()
     {
         var svg = server.OpenWebUi.Put("a", "logo.svg", Svg("<rect width=\"100\" height=\"50\"/>"));

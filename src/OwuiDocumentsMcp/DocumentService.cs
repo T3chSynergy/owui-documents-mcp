@@ -207,6 +207,20 @@ internal static class DocumentService
         }
     }
 
+    /// <summary>Derselbe Text in content und an einer Stelle stünde doppelt im Dokument: an der Stelle und noch einmal am Ende.</summary>
+    private static void ExpectOnce(CreateDocxInput input)
+    {
+        static string Letters(string? text) => string.Concat((text ?? "").Where(char.IsLetterOrDigit)).ToLowerInvariant();
+        var whole = Letters(input.Content);
+        var places = (input.Insert ?? []).Select((insert, index) => (Name: $"insert[{index}]", Text: insert.Content))
+            .Concat((input.ReplaceBlocks ?? []).Select((replacement, index) => (Name: $"replace_blocks[{index}]", Text: replacement.Content))).ToList();
+        if (whole.Length > 0 && places.FindIndex(place => Letters(place.Text) == whole) is var twice and >= 0)
+        {
+            throw new DocumentException(
+                $"{places[twice].Name}.content repeats `content`. `content` goes into the document as well, so this text would be in it twice. Leave out `content`.");
+        }
+    }
+
     /// <summary>Merkt sich, was mit ganzen Blöcken geschehen soll, solange ihre Nummern noch gelten.</summary>
     private static List<WordEditor.Arrival> Plan(CreateDocxInput input, BlockChanges changes)
     {
@@ -246,17 +260,21 @@ internal static class DocumentService
             || input.ChangeTables is { Count: > 0 } || input.Format is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteBlocks);
         var changesText = changesBlocks || input.Replace is { Count: > 0 } || input.ReplaceImages is { Count: > 0 };
         var changesGraphics = input.ChangeCharts is { Count: > 0 } || input.ChangeSmartart is { Count: > 0 };
-        if (!hasContent && !changesText && !changesGraphics && comments.Count == 0 && input.Values is not { Count: > 0 })
+        var reviews = !string.IsNullOrWhiteSpace(input.AcceptChanges) || !string.IsNullOrWhiteSpace(input.RejectChanges);
+        if (!hasContent && !changesText && !changesGraphics && !reviews && comments.Count == 0 && input.Values is not { Count: > 0 })
         {
             throw new DocumentException("Pass `content` as Markdown, or together with `template` for example `insert`, `replace_blocks`, `delete_blocks`, `replace`, `comments` or `values`.");
         }
 
         ExpectSource(source, input.Values is { Count: > 0 } || input.Replace is { Count: > 0 }, "`values` and `replace` need a `template` in which they are filled in.");
         ExpectSource(source, changesText || changesGraphics, "Changes to existing text need a `template`, the file that is edited.");
+        ExpectSource(source, reviews, "`accept_changes` and `reject_changes` need a `template`, the file with the tracked changes.");
         var namesPlaces = comments.Any(comment => comment.Block is not null || comment.ReplyTo is not null);
         ExpectSource(source, namesPlaces, "`block` and `reply_to` of a comment need a `template`, the file they refer to. Use `quote` for new text.");
+        ExpectOnce(input);
         var editor = new WordEditor(source is null ? null : Prepare(source, OfficeKind.Docx), images, source?.Template?.Styles, options.Language, options.ReviewAuthor);
         var blocks = new BlockChanges(editor);
+        var review = new ChangeReview(editor);
         var values = new Values(input.Values);
         var notes = new List<string>();
         var (keeps, marker, tracks) = (true, false, false);
@@ -266,14 +284,15 @@ internal static class DocumentService
             var (tokens, controls) = editor.Parts.Fillable();
             keeps = Keeps(source, input.KeepTemplateContent, tokens.Count + controls.Count > 0);
             var hadContent = editor.HasContent;
-            if (changesBlocks || changesGraphics || namesPlaces)
+            if (changesBlocks || changesGraphics || namesPlaces || reviews)
             {
                 if (input.KeepTemplateContent == false)
                 {
-                    throw new DocumentException("Changes to blocks and comments build on the existing text, so they do not go with keep_template_content=false.");
+                    throw new DocumentException("Changes to blocks, tracked changes and comments build on the existing text, so they do not go with keep_template_content=false.");
                 }
 
                 keeps = true;
+                review.Plan(input.AcceptChanges, input.RejectChanges);
                 editor.RememberTables();
                 editor.Reserve(Plan(input, blocks));
             }
@@ -347,8 +366,10 @@ internal static class DocumentService
         }
 
         editor.Comments.Attach(isLast: true, blocks, tracks);
-        editor.Removal.CleanUp();
-        if (source is not null && (hasContent || changesBlocks) && editor.RefreshFields())
+        review.Apply();
+        review.Report(notes, editor.Warnings);
+        editor.Removal.CleanUp(review.HasRemovedText);
+        if (source is not null && (hasContent || changesBlocks || review.HasResolved) && editor.RefreshFields())
         {
             notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");
         }

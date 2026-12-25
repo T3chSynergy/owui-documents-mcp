@@ -14,6 +14,9 @@ internal sealed partial class PresentationEditor
     private const string ContentTypes = "application/vnd.openxmlformats-officedocument.presentationml";
     private const int EmuPerPoint = 12_700;
 
+    /// <summary>Abstand vor einer neuen Gruppe von Zeilen: eine Zeile hoch, in Tausendstel Prozent.</summary>
+    private const int GroupGap = 100_000;
+
     /// <summary>"Mittlere Formatvorlage 2 – Akzent 1", die Voreinstellung von PowerPoint für Tabellen.</summary>
     private const string DefaultTableStyle = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
@@ -151,6 +154,7 @@ internal sealed partial class PresentationEditor
                 properties.Set("lvl", Math.Min(properties.Int("lvl") + line.Level, 8));
             }
 
+            SetGap(copy, line.StartsGroup);
             paragraph.AddBeforeSelf(copy);
         }
 
@@ -527,6 +531,7 @@ internal sealed partial class PresentationEditor
                 AddBullet(properties, line, needsIndent: isBox);
             }
 
+            SetGap(paragraph, line.StartsGroup);
             Runs(slide, paragraph, line.Text);
         }
 
@@ -539,6 +544,26 @@ internal sealed partial class PresentationEditor
         if (shape.Type is "obj" or "body" or null)
         {
             Fit(slide, shape, body, lines);
+        }
+    }
+
+    /// <summary>
+    /// Abstand vor einem Absatz, der nach einer Leerzeile eine neue Gruppe beginnt. Er steht am Absatz selbst und nicht als
+    /// leerer Absatz davor, damit spätere Änderungen am Text keine leeren Zeilen vorfinden.
+    /// </summary>
+    internal static void SetGap(XElement paragraph, bool startsGroup)
+    {
+        var own = paragraph.Element(A + "pPr")?.Element(A + "spcBef");
+        var isGap = own?.Element(A + "spcPct").Int("val") == GroupGap;
+        if (startsGroup && !isGap)
+        {
+            own?.Remove();
+            Properties(paragraph).Place(new XElement(A + "spcBef", new XElement(A + "spcPct", new XAttribute("val", GroupGap))), ParagraphOrder);
+        }
+        else if (!startsGroup && isGap)
+        {
+            // Die Zeile übernahm das Aussehen einer anderen, die eine Gruppe begann.
+            own!.Remove();
         }
     }
 
@@ -587,7 +612,7 @@ internal sealed partial class PresentationEditor
         var size = FontSize(slide, shape);
         var width = Math.Max((_deck.Position(shape, slide.Layout).Width / (double)EmuPerPoint) - 20, 50);
         var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
-        return (rows * size * 1.2) + (lines.Count * size * 0.25);
+        return ((rows + lines.Count(line => line.StartsGroup)) * size * 1.2) + (lines.Count * size * 0.25);
     }
 
     /// <summary>Schriftgröße im Text selbst, sonst die der ersten Ebene laut Layout oder Master.</summary>

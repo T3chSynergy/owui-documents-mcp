@@ -16,8 +16,7 @@ internal static class Selection
     public static List<int> All(string wanted, int total, string place, string things)
     {
         var numbers = new List<int>();
-        // Manche Modelle schreiben "[2, 3]" oder "2 – 5".
-        foreach (var part in wanted.Trim('[', ']', ' ').Replace(" ", "", StringComparison.Ordinal).Replace('–', '-').Replace(';', ',').Split(','))
+        foreach (var part in Tidy(wanted).Split(','))
         {
             var ends = part.Split('-');
             if (ends.Length > 2 || !ends.All(end => end.Length is > 0 and < 8 && end.All(char.IsAsciiDigit)))
@@ -36,6 +35,10 @@ internal static class Selection
 
         return numbers;
     }
+
+    /// <summary>Manche Modelle schreiben "[2, 3]", "2 – 5" oder eine Liste als Text: ["2-5", "8"].</summary>
+    public static string Tidy(string wanted) => string.Concat(wanted.Where(sign => sign is not ('[' or ']' or '"' or '\'' or ' ' or '\t' or '\n' or '\r')))
+        .Replace('–', '-').Replace(';', ',');
 
     /// <summary>Ein Inhalt für eine Zeile oder Spalte, die derselbe Aufruf löscht. Er wäre sonst ohne Hinweis verloren.</summary>
     /// <param name="place">Das Argument mit dem Inhalt.</param>

@@ -170,6 +170,37 @@ public sealed class SlideEditTests(ServerFixture server) : IClassFixture<ServerF
     }
 
     [Fact]
+    public async Task Empty_lines_add_space_to_existing_text()
+    {
+        const string Body = """
+            <a:p><a:r><a:rPr lang="de-DE"/><a:t>Heute</a:t></a:r></a:p>
+            <a:p><a:r><a:rPr lang="de-DE"/><a:t>Morgen</a:t></a:r></a:p>
+            <a:p/>
+            <a:p><a:r><a:rPr lang="de-DE"/><a:t>Später</a:t></a:r></a:p>
+            """;
+        static IEnumerable<string> Spaced(Shape shape) => shape.Text!.Elements(A + "p").Where(paragraph => paragraph.Element(A + "pPr")?.Element(A + "spcBef") is not null).Select(paragraph => paragraph.Value);
+        static IEnumerable<string> Lines(Shape shape) => shape.Text!.Elements(A + "p").Select(paragraph => paragraph.Value);
+        async Task<(Presentation Deck, string File)> WriteAsync(string file, string text)
+        {
+            var (deck, answer) = await EditAsync(file, JsonSerializer.Serialize(new { change_shapes = new[] { new { slide = 1, shape = "Text", text } } }));
+            return (deck, (string)answer["file_id"]!);
+        }
+
+        // "Morgen" bekommt Abstand. Vor "Später" steht schon ein leerer Absatz, der bleibt der Abstand.
+        var (spaced, file) = await WriteAsync(Put(SlideTests.Deck(Text("2", "Text", "{2|2|20|10}", Body))), "Heute\nneu\n\nMorgen\n\nSpäter\nEnde");
+        Assert.Equal(["Heute", "neu", "Morgen", "", "Später", "Ende"], Lines(Find(spaced, 1, "Text")));
+        Assert.Equal(["Morgen"], Spaced(Find(spaced, 1, "Text")));
+
+        // read_pptx zeigt den Abstand nicht. Der zurückgegebene Text ändert ihn deshalb auch nicht, und eine neue Zeile erbt ihn nicht.
+        // Der leere Absatz bleibt hinter der Zeile, auf die er folgte.
+        var shown = await server.ReadAsync("read_pptx", new { file });
+        Assert.Contains("Heute\n      neu\n      Morgen\n      Später\n      Ende", shown, StringComparison.Ordinal);
+        var (same, _) = await WriteAsync(file, "Heute\nneu\nMorgen\nÜbermorgen\nSpäter\nEnde");
+        Assert.Equal(["Heute", "neu", "Morgen", "", "Übermorgen", "Später", "Ende"], Lines(Find(same, 1, "Text")));
+        Assert.Equal(["Morgen"], Spaced(Find(same, 1, "Text")));
+    }
+
+    [Fact]
     public async Task Shapes_disappear_with_their_animations()
     {
         static string Effect(int id, int target) =>

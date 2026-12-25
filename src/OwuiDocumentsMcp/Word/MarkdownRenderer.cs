@@ -48,7 +48,7 @@ internal sealed partial class MarkdownRenderer(
 
     public void Render(string markdown, bool wholeDocument)
     {
-        _source = markdown.ReplaceLineEndings("\n");
+        _source = Diagram.Unwrap(markdown.ReplaceLineEndings("\n"));
         var document = MarkdownText.Parse(_source);
         var headings = document.Descendants<HeadingBlock>().ToList();
         HeadingBlock? title = null;
