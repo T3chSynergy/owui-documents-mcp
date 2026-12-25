@@ -490,6 +490,33 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
         await server.RefuseAsync("create_pptx", call, "add_shapes[0].slide: this call deletes slide 1.");
     }
 
+    [Fact]
+    public async Task Warnings_name_the_slide_of_the_new_file_and_of_the_template()
+    {
+        static string Box(string name, string place, string text) => SlideTests.Form(place, text: $"<a:bodyPr/><a:p><a:r><a:rPr lang=\"de-DE\" sz=\"1800\"/><a:t>{text}</a:t></a:r></a:p>")
+            .Replace("name=\"Form\"", $"name=\"{name}\"", StringComparison.Ordinal);
+        const string Long = "Dieser Satz ist viel zu lang für ein so kleines Feld und läuft deshalb weit über dessen unteren Rand hinaus.";
+        var template = Put(SlideTests.Deck(Title("A"), Title("B") + Box("Rand", "{2|6|5|3}", "kurz"), Title("C") + Box("Passt", "{12|6|18|3}", Long)));
+
+        // Folie 1 fällt weg. Was der Aufruf Folie 2 und 3 nennt, ist in der neuen Datei Folie 1 und 2. Die Hinweise nennen beide Nummern, ob sie vom Ändern, vom Ergänzen oder vom Nachmessen kommen.
+        var (_, answer) = await EditAsync(template, """
+            {
+              "delete_slides": "1",
+              "change_shapes": [{"slide": 2, "shape": "Rand", "left": 32}, {"slide": 3, "shape": "Passt", "font_size": 40}],
+              "add_shapes": [{"slide": 3, "text": "Quelle", "left": 30, "top": 15, "width": 8}]
+            }
+            """);
+        var warnings = answer["warnings"]!.AsArray().Select(warning => (string)warning!).ToList();
+        Assert.Equal(3, warnings.Count);
+        Assert.Equal("Slide 1 (slide 2 of the template): \"Rand\" reaches beyond the slide of 33.9 × 19.1 cm.", warnings[0]);
+        Assert.Matches("""^Slide 2 \(slide 3 of the template\): "TextBox \d+" reaches beyond the slide of 33\.9 × 19\.1 cm\.$""", warnings[1]);
+        Assert.Matches("""^Slide 2 \(slide 3 of the template\): the text of "Passt" needs \d+\.\d cm height, but there is room for \d+\.\d cm\. Shorten the text""", warnings[2]);
+
+        // Ohne Verschiebung bleibt es bei der einen Nummer.
+        (_, answer) = await EditAsync(template, """{"change_shapes": [{"slide": 2, "shape": "Rand", "left": 32}]}""");
+        Assert.Equal("Slide 2: \"Rand\" reaches beyond the slide of 33.9 × 19.1 cm.", Assert.Single(answer["warnings"]!.AsArray())!.ToString());
+    }
+
     [Theory]
     [InlineData("""{"slide": 1}""", "add_shapes[0] adds nothing. Pass one of text, table, chart, image or diagram.")]
     [InlineData("""{"slide": 1, "text": "a", "table": [["b"]]}""", "add_shapes[0] has text and table. Each entry adds one element")]

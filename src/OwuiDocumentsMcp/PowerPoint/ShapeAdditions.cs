@@ -63,7 +63,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         var part = slides[input.Slide - 1];
         var layout = _deck.LayoutOf(part) ?? _deck.Layouts.FirstOrDefault() ?? throw new DocumentException("The template has no slide layouts.");
         var tree = Presentation.Tree(Package.Tree(part)) ?? throw new DocumentException($"{place}: the slide has no shapes.");
-        var slide = new PresentationEditor.SlideState(number, part, layout, tree, []);
+        var slide = new PresentationEditor.SlideState(number, part, layout, tree, [], input.Slide);
         var kind = KindOf(input, place);
         if (input.FontSize is not null && kind is not ("text" or "table"))
         {
@@ -156,8 +156,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         Warn(slide, shape, box, seen, taken, tableFont);
         var role = (shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : PresentationView.Kind(shape))
             + string.Concat(Media.NamesIn(Package, part, shape.Node).Select(image => " " + image));
-        var moved = number == input.Slide ? "" : $" (slide {input.Slide} of the template)";
-        return $"Slide {number}{moved}: \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
+        return $"{slide.Label}: \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
     }
 
     private static string KindOf(ShapeAddInput input, string place)
@@ -532,7 +531,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         if (tableFont is { } points && box.Height - frame.Height > Math.Max(frame.Height / 10, _deck.Height / 50))
         {
             // Die Zeilen einer Tabelle sind mindestens so hoch wie ihr Text. Wie viel das ist, weiß das Modell sonst erst nach einem Blick auf das Bild.
-            editor.Warnings.Add(string.Create(CultureInfo.InvariantCulture, $"Slide {slide.Number}: \"{shape.Name}\" needs {Box.Cm(box.Height)} cm of height for its text at {points:0.#} pt. ")
+            editor.Warnings.Add(string.Create(CultureInfo.InvariantCulture, $"{slide.Label}: \"{shape.Name}\" needs {Box.Cm(box.Height)} cm of height for its text at {points:0.#} pt. ")
                 + $"Its frame is {Box.Cm(frame.Height)} cm high, so it reaches {Box.Cm(box.Height - frame.Height)} cm lower. Pass a smaller font_size or more height.");
         }
 
@@ -540,7 +539,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         var edge = (long)(EmuPerCm / 10);
         if (Math.Min(frame.Left, box.Left) < -edge || Math.Min(frame.Top, box.Top) < -edge || right > _deck.Width + edge || bottom > _deck.Height + edge)
         {
-            editor.Warnings.Add($"Slide {slide.Number}: \"{shape.Name}\" reaches beyond the slide of {Box.Cm(_deck.Width)} × {Box.Cm(_deck.Height)} cm.");
+            editor.Warnings.Add($"{slide.Label}: \"{shape.Name}\" reaches beyond the slide of {Box.Cm(_deck.Width)} × {Box.Cm(_deck.Height)} cm.");
         }
 
         // Über etwas liegt die Form, wenn sie mehr als ein Zehntel der kleineren der beiden Flächen verdeckt.
@@ -553,7 +552,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         }).Select(other => $"\"{other.Name}\"").Distinct().Take(4).ToList();
         if (under.Count > 0)
         {
-            editor.Warnings.Add($"Slide {slide.Number}: \"{shape.Name}\" lies over {string.Join(", ", under)}. If that is not intended, pass another left and top, or move it with change_shapes.");
+            editor.Warnings.Add($"{slide.Label}: \"{shape.Name}\" lies over {string.Join(", ", under)}. If that is not intended, pass another left and top, or move it with change_shapes.");
         }
     }
 }

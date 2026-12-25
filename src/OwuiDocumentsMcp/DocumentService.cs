@@ -555,7 +555,7 @@ internal static class DocumentService
 
             foreach (var (index, change) in (input.ChangeShapes ?? []).Index())
             {
-                shapes.Apply(change, $"change_shapes[{index}]");
+                shapes.Apply(change, $"change_shapes[{index}]", places.FindIndex(found => found.Old == change.Slide) + 1);
             }
 
             foreach (var (name, value) in input.ReplaceImages ?? [])
@@ -583,9 +583,11 @@ internal static class DocumentService
             foreach (var (slide, hint) in overflow.New())
             {
                 var subject = hint.Split(" needs ")[0];
-                if (places.FindIndex(found => found.Old == slide) + 1 is var number and > 0 && !editor.Warnings.Exists(warning => warning.StartsWith($"Slide {number}: {subject} ", StringComparison.Ordinal)))
+                if (places.FindIndex(found => found.Old == slide) + 1 is var number and > 0
+                    && PresentationEditor.SlideState.LabelOf(number, slide) is var label
+                    && !editor.Warnings.Exists(warning => warning.StartsWith($"{label}: {subject} ", StringComparison.Ordinal)))
                 {
-                    editor.Warnings.Add($"Slide {number}: {hint}. Shorten the text, pass a smaller font_size or give the shape more room.");
+                    editor.Warnings.Add($"{label}: {hint}. Shorten the text, pass a smaller font_size or give the shape more room.");
                 }
             }
         }

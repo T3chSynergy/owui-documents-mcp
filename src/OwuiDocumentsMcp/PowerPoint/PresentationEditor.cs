@@ -284,8 +284,21 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Eine Folie, an der sich etwas ändert.</summary>
-    internal sealed record SlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders)
+    /// <param name="Number">Ihre Nummer in der neuen Datei.</param>
+    /// <param name="Part">Der Teil der Folie.</param>
+    /// <param name="Layout">Ihr Layout.</param>
+    /// <param name="Tree">Ihre Formen.</param>
+    /// <param name="Placeholders">Ihre Platzhalter.</param>
+    /// <param name="Template">Ihre Nummer in der Vorlage, wenn es sie dort schon gab.</param>
+    internal sealed record SlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders, int? Template = null)
     {
+        /// <summary>Wie Meldungen die Folie nennen: mit der Nummer in der neuen Datei und, wenn sie abweicht, auch mit der aus der Vorlage.</summary>
+        public string Label => LabelOf(Number, Template);
+
+        /// <summary>Löscht, verschiebt oder ergänzt derselbe Aufruf Folien, hat eine Folie danach eine andere Nummer. Das Modell kennt nur die alte.</summary>
+        public static string LabelOf(int number, int? template) =>
+            template is { } old && old != number ? $"Slide {number} (slide {old} of the template)" : $"Slide {number}";
+
         /// <summary>Platzhalter mit Inhalt. Die übrigen verschwinden am Ende.</summary>
         public HashSet<Shape> Filled { get; } = [];
 
@@ -406,7 +419,7 @@ internal sealed partial class PresentationEditor
             var shape = slide.Placeholders.Find(shape => shape.Index.ToString(CultureInfo.InvariantCulture) == wanted)
                 ?? slide.Placeholders.Find(shape => shape.Name.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 ?? throw new DocumentException(
-                    $"Slide {slide.Number}: layout '{slide.Layout.Name}' has no placeholder '{key}'. It has: "
+                    $"{slide.Label}: layout '{slide.Layout.Name}' has no placeholder '{key}'. It has: "
                     + string.Join(", ", slide.Placeholders.Select(shape => $"{shape.Index} (\"{shape.Name}\")")));
             Write(slide, shape, SlideLine.Split(text));
         }
@@ -426,7 +439,7 @@ internal sealed partial class PresentationEditor
         }
         else
         {
-            Warnings.Add($"Slide {slide.Number}: layout \"{slide.Layout.Name}\" has no free title placeholder, so the title is missing.");
+            Warnings.Add($"{slide.Label}: layout \"{slide.Layout.Name}\" has no free title placeholder, so the title is missing.");
         }
     }
 
@@ -446,7 +459,7 @@ internal sealed partial class PresentationEditor
 
         if (target is null)
         {
-            Warnings.Add($"Slide {slide.Number}: the layout has no place for the subtitle.");
+            Warnings.Add($"{slide.Label}: the layout has no place for the subtitle.");
             return;
         }
 
@@ -514,7 +527,7 @@ internal sealed partial class PresentationEditor
     {
         if (shape.Text is not { } body)
         {
-            throw new DocumentException($"Slide {slide.Number}: the placeholder '{shape.Name}' takes no text.");
+            throw new DocumentException($"{slide.Label}: the placeholder '{shape.Name}' takes no text.");
         }
 
         var isBox = shape.Placeholder is null;
@@ -609,7 +622,7 @@ internal sealed partial class PresentationEditor
         var scale = Math.Sqrt(height / needed);
         if (scale < 0.6)
         {
-            Warnings.Add($"Slide {slide.Number}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
+            Warnings.Add($"{slide.Label}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
         }
 
         properties.Elements().Where(node => node.Name.LocalName is "noAutofit" or "normAutofit").Remove();
@@ -700,14 +713,14 @@ internal sealed partial class PresentationEditor
         var columns = rows.Max(row => row.Count);
         if (columns == 0)
         {
-            throw new DocumentException($"Slide {slide.Number}: the table has no cells.");
+            throw new DocumentException($"{slide.Label}: the table has no cells.");
         }
 
         var size = TableFontSize(rows.Count);
         var rowHeight = Math.Min(box.Height / rows.Count, 411_480);
         if (judgesSize && (TableHeight(rows.Count, size) > box.Height || columns > 10))
         {
-            Warnings.Add($"Slide {slide.Number}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
+            Warnings.Add($"{slide.Label}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
         }
 
         var texts = rows.Select(row => Enumerable.Range(0, columns).Select(column => Placeholders.AsText(row.ElementAtOrDefault(column))).ToList()).ToList();
@@ -745,20 +758,20 @@ internal sealed partial class PresentationEditor
     {
         if (input.Categories.Count == 0)
         {
-            throw new DocumentException($"Slide {slide.Number}: the chart has no categories. Pass the labels in chart.categories, such as [\"Q1\", \"Q2\"], and one value for each in chart.series.");
+            throw new DocumentException($"{slide.Label}: the chart has no categories. Pass the labels in chart.categories, such as [\"Q1\", \"Q2\"], and one value for each in chart.series.");
         }
 
         if (input.Series.Count == 0)
         {
             // Kleine Modelle schicken hier öfter ein leeres Objekt. Das Beispiel zeigt die Form mit so vielen Werten, wie es Kategorien gibt.
             var values = string.Join(", ", Enumerable.Range(1, Math.Min(input.Categories.Count, 4))) + (input.Categories.Count > 4 ? ", …" : "");
-            throw new DocumentException($"Slide {slide.Number}: the chart has no values, chart.series is empty. Pass one list of numbers for each series under its name, "
+            throw new DocumentException($"{slide.Label}: the chart has no values, chart.series is empty. Pass one list of numbers for each series under its name, "
                 + $"with one number per category: {{\"Name of the series\": [{values}]}}.");
         }
 
         foreach (var (name, values) in input.Series.Where(entry => entry.Value.Count != input.Categories.Count))
         {
-            throw new DocumentException($"Slide {slide.Number}: series '{name}' has {values.Count} values for {input.Categories.Count} categories.");
+            throw new DocumentException($"{slide.Label}: series '{name}' has {values.Count} values for {input.Categories.Count} categories.");
         }
 
         // PowerPoint öffnet diese Arbeitsmappe über "Daten bearbeiten".
