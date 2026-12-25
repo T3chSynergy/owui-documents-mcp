@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>OwuiDocumentsMcp</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
     <!-- Ohne Versionsanhang aus Git, damit /health nur die Version zeigt -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -20,14 +20,16 @@
     <PackageReference Include="Mermaider" Version="0.20.2" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <PackageReference Include="Svg.Skia" Version="6.0.0" />
-    <!-- Kommt mit Svg.Skia. Hier nur genannt, damit die Lizenztexte seiner C++-Teile mit ins Programm kommen. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.151.1" GeneratePathProperty="true" />
+    <!-- SkiaSharp und seine C++-Teile brauchen dieselbe Version, sonst startet das Zeichnen nicht. -->
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <!-- Kommt mit SkiaSharp. Hier nur genannt, damit die Lizenztexte der C++-Teile mit ins Programm kommen. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" GeneratePathProperty="true" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-    <!-- Für das Docker-Image und zum Entwickeln unter Linux. Dieselbe Version wie oben, sonst startet SkiaSharp nicht. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.151.1" />
+    <!-- Für das Docker-Image und zum Entwickeln unter Linux. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
   </ItemGroup>
 
   <ItemGroup>
