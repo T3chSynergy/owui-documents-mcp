@@ -144,7 +144,7 @@ internal sealed class ChangeReview(WordEditor editor)
             if (!numbers.Intersect(changed).Any())
             {
                 throw new DocumentException($"{place}: block {Selection.Show(numbers)} has no tracked changes. "
-                    + (changed.Count > 0 ? $"Tracked changes are in block {Selection.Show(changed)}." : "The document has none in its text."));
+                    + (changed.Count > 0 ? $"Tracked changes are in {Blocks(changed)}." : "The document has none in its text."));
             }
 
             foreach (var block in numbers.Select(number => editor.Blocks[number - 1].Node))
@@ -367,10 +367,11 @@ internal sealed class ChangeReview(WordEditor editor)
         var (places, loose) = (new SortedSet<int>(), new HashSet<XElement>());
         foreach (var node in open)
         {
-            // Eine Markierung steht in einem Block oder umschließt mehrere.
+            // Eine Markierung steht in einem Block oder umschließt mehrere. Anfang und Ende einer Verschiebung stehen oft
+            // zwischen den Blöcken. Sie zählen nicht eigens: Wer einen Block der Verschiebung nennt, entscheidet auch über sie.
             var blocks = node.AncestorsAndSelf().Where(numbers.ContainsKey).Take(1).Concat(node.Descendants().Where(numbers.ContainsKey)).ToList();
             blocks.ForEach(block => places.Add(numbers[block]));
-            if (blocks.Count == 0)
+            if (blocks.Count == 0 && KindOf(node) != Kind.MoveRange)
             {
                 loose.Add(node);
             }
@@ -392,15 +393,22 @@ internal sealed class ChangeReview(WordEditor editor)
         const string Outside = "places outside the blocks such as headers and footers, which only 'all' reaches.";
         if (places.Count == 0)
         {
-            return $"Still open, neither accepted nor rejected: {Outside}";
+            return loose.Count > 0 ? $"Still open, neither accepted nor rejected: {Outside}" : Remaining([]);
         }
 
         // Derselbe Block kann jetzt die Nummer tragen, die der Aufruf gerade für einen anderen genannt hat.
         var before = editor.Blocks.ToDictionary(block => block.Node, block => block.Number);
         var isShifted = numbers.Any(block => places.Contains(block.Value) && before.TryGetValue(block.Key, out var old) && old != block.Value);
-        return $"Still open, neither accepted nor rejected: block {Selection.Show(places)} of the new file."
+        return $"Still open, neither accepted nor rejected: {Blocks(places, " of the new file")}."
             + (isShifted ? " Block numbers have shifted: these are the new ones." : "")
             + (loose.Count > noted.Count ? $" Also open: {Outside}" : "");
+    }
+
+    /// <summary>Blöcke, die eine Meldung aufzählt, z. B. "block 2-5, 8". Von sehr vielen nur der Anfang.</summary>
+    private static string Blocks(IEnumerable<int> numbers, string where = "")
+    {
+        var (text, rest) = Selection.Start(numbers);
+        return $"block {text}{where}{(rest > 0 ? $" and {rest} more blocks after these" : "")}";
     }
 
     private void Count(Verdict verdict)

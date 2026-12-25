@@ -112,6 +112,10 @@ public sealed class WordReviewTests(ServerFixture server) : IClassFixture<Server
             "Tracked changes were rejected in block 6. Still open, neither accepted nor rejected: block 1-2, 4-5, 7-8 of the new file. Block numbers have shifted: these are the new ones.",
             (string)answer["notes"]![0]!);
 
+        // Bleibt die Verschiebung offen, zählen ihre Marken zwischen den Absätzen nicht als Stelle außerhalb der Blöcke.
+        var (_, partly) = await ReviewAsync("""{"accept_changes": "1"}""");
+        Assert.Equal("Tracked changes were accepted in block 1. Still open, neither accepted nor rejected: block 2, 4-9 of the new file.", (string)partly["notes"]![0]!);
+
         var text = await server.ReadAsync("read_docx", new { file = server.OpenWebUi.Put("a", "entwurf.docx", ServerFixture.Word(Reviewed)) });
         Assert.Contains("[-monatlich-][+wöchentlich+]", text, StringComparison.Ordinal);
     }
@@ -167,6 +171,25 @@ public sealed class WordReviewTests(ServerFixture server) : IClassFixture<Server
         var (done, clean) = await server.CreateAsync("create_docx", new { filename = "fertig", template = server.OpenWebUi.Put("a", "kopf.docx", last), reject_changes = "all" });
         Assert.Equal("Kopf", Package.Load(clean).Tree("word/header1.xml").Descendants(W + "t").TextOf());
         Assert.Equal("Tracked changes were rejected in the whole document. None remain in the document.", (string)done["notes"]![0]!);
+    }
+
+    [Fact]
+    public async Task A_long_list_of_blocks_is_cut_short()
+    {
+        // 70 Absätze, jeder zweite mit einem eingefügten Wort: 35 einzelne Blöcke, mehr als eine Meldung aufzählen soll.
+        const string eva = "w:author=\"Eva\" w:date=\"2026-01-02T10:00:00Z\"";
+        var body = string.Concat(Enumerable.Range(1, 70).Select(number => number % 2 == 1
+            ? $"""<w:p><w:r><w:t xml:space="preserve">Absatz {number} </w:t></w:r><w:ins w:id="{number}" {eva}><w:r><w:t>neu</w:t></w:r></w:ins></w:p>"""
+            : $"<w:p><w:r><w:t>Absatz {number}</w:t></w:r></w:p>"));
+        var (_, answer) = await ReviewAsync("""{"accept_changes": "1"}""", body);
+        var shown = string.Join(", ", Enumerable.Range(1, 30).Select(index => 2 * index + 1));
+        Assert.Equal($"Tracked changes were accepted in block 1. Still open, neither accepted nor rejected: block {shown} of the new file and 4 more blocks after these.", (string)answer["notes"]![0]!);
+
+        var first = string.Join(", ", Enumerable.Range(0, 30).Select(index => 2 * index + 1));
+        await server.RefuseAsync(
+            "create_docx",
+            new { filename = "x", template = server.OpenWebUi.Put("a", "entwurf.docx", ServerFixture.Word(body)), accept_changes = "2" },
+            $"block 2 has no tracked changes. Tracked changes are in block {first} and 5 more blocks after these.");
     }
 
     [Fact]

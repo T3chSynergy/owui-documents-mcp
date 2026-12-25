@@ -47,7 +47,13 @@ internal static class Selection
         $"{place} is in {line}, which this call deletes. All rows and columns are numbered as you read them, before anything is deleted or added. Correct the place, or leave it empty.");
 
     /// <summary>Nummern in Kurzform, z. B. "2-5, 8".</summary>
-    public static string Show(IEnumerable<int> numbers)
+    public static string Show(IEnumerable<int> numbers) => Start(numbers, int.MaxValue).Text;
+
+    /// <summary>
+    /// Wie <see cref="Show"/>, aber von sehr vielen Bereichen nur die ersten: Ein langes Dokument kann Hunderte haben, und
+    /// jeder kostet das Modell Platz. Dazu die Zahl der Nummern, die nicht mehr genannt sind.
+    /// </summary>
+    public static (string Text, int Left) Start(IEnumerable<int> numbers, int most = 30)
     {
         var ranges = new List<(int First, int Last)>();
         foreach (var number in numbers.Order())
@@ -62,6 +68,7 @@ internal static class Selection
             }
         }
 
-        return string.Join(", ", ranges.Select(range => range.First == range.Last ? $"{range.First}" : $"{range.First}-{range.Last}"));
+        var text = string.Join(", ", ranges.Take(most).Select(range => range.First == range.Last ? $"{range.First}" : $"{range.First}-{range.Last}"));
+        return (text, ranges.Skip(most).Sum(range => range.Last - range.First + 1));
     }
 }
