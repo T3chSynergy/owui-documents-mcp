@@ -203,8 +203,7 @@ internal sealed class BlockChanges(WordEditor editor)
             string Text() => string.Concat((before is null ? parent.Nodes() : before.NodesAfterSelf()).TakeWhile(node => node != after).Select(node => node.ToString(SaveOptions.DisableFormatting)));
             var old = isRun ? Text() : null;
             var isRevised = blocks.Exists(ChangeReview.IsIn);
-            Exchange(blocks, markdown, number);
-            if (old is not null && old == Text())
+            if (!Exchange(blocks, markdown, number) && old is not null && old == Text())
             {
                 editor.Warnings.Add($"{place}: the content says the same as the block does now, so nothing was changed."
                     + (isRevised ? " To accept or reject its tracked changes, use accept_changes or reject_changes." : ""));
@@ -251,7 +250,8 @@ internal sealed class BlockChanges(WordEditor editor)
     /// Bringt Blöcke auf eine neue Fassung. Absätze und Tabellen, die einander entsprechen, behalten Format, Kommentare und
     /// unveränderte Wörter. Der Rest kommt neu hinzu oder fällt weg.
     /// </summary>
-    private void Exchange(List<XElement> old, string markdown, int number)
+    /// <returns>Ob sich der Text einer Fuß- oder Endnote geändert hat. Das sieht man den Blöcken nicht an.</returns>
+    private bool Exchange(List<XElement> old, string markdown, int number)
     {
         editor.Removal.Remember(old);
         var known = new ReadBack(_parts, old);
@@ -259,6 +259,12 @@ internal sealed class BlockChanges(WordEditor editor)
         var tables = new TableChanges(editor);
         var text = known.Prepare(markdown, number);
         known.WarnAboutLosses(editor, $"Block {number}");
+        // Zuerst die Noten: Wandert ihr Verweis an eine andere Stelle, nimmt er den neuen Text mit.
+        var hasNewNotes = false;
+        foreach (var (mark, note) in known.Notes)
+        {
+            hasNewNotes |= editor.Notes.Change(mark, note, $"Block {number}, [^{mark}]");
+        }
 
         var anchor = new XElement(W + "p");
         old[0].AddBeforeSelf(anchor);
@@ -347,6 +353,8 @@ internal sealed class BlockChanges(WordEditor editor)
         {
             editor.Removal.Delete(gone);
         }
+
+        return hasNewNotes;
     }
 
     /// <summary>

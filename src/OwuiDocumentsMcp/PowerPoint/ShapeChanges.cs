@@ -317,7 +317,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
 
     // Schrift
 
-    private static void Resize(Shape shape, double size, string place)
+    internal static void Resize(Shape shape, double size, string place)
     {
         if (double.IsNaN(size) || size < 1 || size > 400)
         {

@@ -56,6 +56,12 @@ internal sealed partial class PresentationEditor
 
     internal string Language => _language;
 
+    /// <summary>Ein Bild, das der Aufruf über seine Datei-ID nennt.</summary>
+    internal byte[] Image(string id) => _images[id];
+
+    /// <summary>Ob im Text ein Schaubild als Codeblock steht. Dafür gibt es ein eigenes Argument.</summary>
+    internal static bool HasDiagramBlock(string text) => DiagramBlock().IsMatch(text);
+
     public int SlideCount => _deck.Slides.Count;
 
     public bool HasPlaceholders => _deck.Tokens().Count > 0;
@@ -231,7 +237,7 @@ internal sealed partial class PresentationEditor
                 + "Split it into several slides.");
         }
 
-        if (DiagramBlock().IsMatch(input.Content + "\n" + input.ContentRight))
+        if (HasDiagramBlock(input.Content + "\n" + input.ContentRight))
         {
             throw new DocumentException($"Slide {number}: pass the Mermaid or SVG code in `diagram`, not in content.");
         }
@@ -379,7 +385,7 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Platzhalter für den eigentlichen Inhalt, von links nach rechts. Kleine sind Beschriftungen.</summary>
-    private List<Shape> Slots(IEnumerable<Shape> placeholders, Layout layout)
+    internal List<Shape> Slots(IEnumerable<Shape> placeholders, Layout layout)
     {
         var found = placeholders
             .Where(shape => !shape.IsTitle && !shape.IsFurniture && shape.Type != "subTitle" && shape.Placeholder!.Get("orient") != "vert")
@@ -500,7 +506,11 @@ internal sealed partial class PresentationEditor
     internal void Runs(SlideState slide, XElement paragraph, string text, int? size = null) =>
         new DrawingText(Package, slide.Part, _language).Runs(paragraph, text, size);
 
-    internal void Write(SlideState slide, Shape shape, List<SlideLine> lines)
+    /// <param name="slide">Die Folie.</param>
+    /// <param name="shape">Platzhalter oder Textfeld.</param>
+    /// <param name="lines">Der neue Text.</param>
+    /// <param name="fits">Ob zu langer Text gleich verkleinert wird. Ohne das ruft der Aufrufer <see cref="Fit"/> selbst, sobald Größe und Schrift feststehen.</param>
+    internal void Write(SlideState slide, Shape shape, List<SlideLine> lines, bool fits = true)
     {
         if (shape.Text is not { } body)
         {
@@ -541,7 +551,7 @@ internal sealed partial class PresentationEditor
         }
 
         slide.Filled.Add(shape);
-        if (shape.Type is "obj" or "body" or null)
+        if (fits && (shape.Type is "obj" or "body" or null))
         {
             Fit(slide, shape, body, lines);
         }
@@ -607,10 +617,16 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Geschätzte Höhe des Textes in Punkt.</summary>
-    internal double HeightOf(SlideState slide, Shape shape, List<SlideLine> lines)
+    internal double HeightOf(SlideState slide, Shape shape, List<SlideLine> lines) =>
+        HeightOf(lines, FontSize(slide, shape), _deck.Position(shape, slide.Layout).Width);
+
+    /// <summary>Geschätzte Höhe eines Textes in Punkt.</summary>
+    /// <param name="lines">Der Text.</param>
+    /// <param name="size">Schriftgröße in Punkt.</param>
+    /// <param name="frame">Breite des Feldes in EMU.</param>
+    internal static double HeightOf(List<SlideLine> lines, double size, long frame)
     {
-        var size = FontSize(slide, shape);
-        var width = Math.Max((_deck.Position(shape, slide.Layout).Width / (double)EmuPerPoint) - 20, 50);
+        var width = Math.Max((frame / (double)EmuPerPoint) - 20, 50);
         var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
         return ((rows + lines.Count(line => line.StartsGroup)) * size * 1.2) + (lines.Count * size * 0.25);
     }
@@ -631,7 +647,7 @@ internal sealed partial class PresentationEditor
         return size > 0 ? size / 100.0 : 18;
     }
 
-    private static Shape TextBox(SlideState slide, Box box)
+    internal static Shape TextBox(SlideState slide, Box box)
     {
         var id = slide.NextId();
         var node = new XElement(
@@ -675,7 +691,7 @@ internal sealed partial class PresentationEditor
             new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", content.Name.NamespaceName == A.NamespaceName ? A.NamespaceName.Replace("/main", "/table", StringComparison.Ordinal) : content.Name.NamespaceName), content))));
     }
 
-    private void AddTable(SlideState slide, Box box, List<List<object?>> rows)
+    internal void AddTable(SlideState slide, Box box, List<List<object?>> rows)
     {
         var columns = rows.Max(row => row.Count);
         if (columns == 0)
@@ -683,9 +699,9 @@ internal sealed partial class PresentationEditor
             throw new DocumentException($"Slide {slide.Number}: the table has no cells.");
         }
 
-        var size = rows.Count <= 9 ? 14 : rows.Count <= 13 ? 12 : 10;
+        var size = TableFontSize(rows.Count);
         var rowHeight = Math.Min(box.Height / rows.Count, 411_480);
-        if (rows.Count * size * 1.9 * EmuPerPoint > box.Height || columns > 10)
+        if (TableHeight(rows.Count, size) > box.Height || columns > 10)
         {
             Warnings.Add($"Slide {slide.Number}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
         }
@@ -713,9 +729,15 @@ internal sealed partial class PresentationEditor
         AddFrame(slide, box with { Width = widths.Sum(), Height = rowHeight * rows.Count }, "Table", table);
     }
 
+    /// <summary>Je mehr Zeilen, desto kleiner die Schrift einer neuen Tabelle, in Punkt.</summary>
+    internal static int TableFontSize(int rows) => rows <= 9 ? 14 : rows <= 13 ? 12 : 10;
+
+    /// <summary>So hoch wird eine Tabelle mindestens, wenn jede Zelle eine Zeile Text enthält.</summary>
+    internal static long TableHeight(int rows, double fontSize) => (long)(rows * fontSize * 1.9 * EmuPerPoint);
+
     private static bool IsNumber(object? value) => value is not bool && (value is IFormattable || NumberText().IsMatch(value?.ToString() ?? ""));
 
-    private void AddChart(SlideState slide, Box box, SlideChart input)
+    internal void AddChart(SlideState slide, Box box, SlideChart input)
     {
         if (input.Categories.Count == 0 || input.Series.Count == 0)
         {
@@ -770,7 +792,7 @@ internal sealed partial class PresentationEditor
             Ns.C + "chart", new XAttribute(XNamespace.Xmlns + "c", Ns.C), new XAttribute(Ns.R + "id", Package.Relate(slide.Part, "chart", chartPart))));
     }
 
-    private void AddImage(SlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
+    internal void AddImage(SlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
     {
         var info = ImageInfo.Read(data);
         var scale = Math.Min(maxScale, Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu));

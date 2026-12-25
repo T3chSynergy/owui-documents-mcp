@@ -136,7 +136,7 @@ internal sealed class WordView
     private void AddNotes(List<string> lines)
     {
         static string Joined(XElement node) =>
-            string.Join(' ', node.Descendants(W + "p").Select(WordParts.PlainText).Where(text => text.Length > 0));
+            string.Join(' ', node.Descendants(W + "p").Select(paragraph => WordParts.PlainText(paragraph).Trim()).Where(text => text.Length > 0));
 
         if (_comments.Count > 0)
         {
@@ -214,7 +214,9 @@ internal sealed class WordView
                 text = $"[{block.Number}] ({StyleName(block.Node)}{ListInfo(block.Node)}) {(level is { } depth ? new string('#', depth) + " " : "")}{content}";
             }
 
-            text = string.Join('\n', [text, .. Data(block.Node), .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
+            // Der Text der Fuß- und Endnoten steht unter dem Block, in der Schreibweise, in der das Modell auch neue anlegt.
+            var notes = Notes.Of(_parts, block.Node).Select(note => $"    [^{note.Mark}]: {note.Text}");
+            text = string.Join('\n', [text, .. notes, .. Data(block.Node), .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
             if (block.Control is not null && block.Control != control)
             {
                 text = $"(content control {block.Control})\n{text}";

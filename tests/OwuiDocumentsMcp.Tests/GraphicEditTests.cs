@@ -197,7 +197,13 @@ public sealed class GraphicEditTests(ServerFixture server) : IClassFixture<Serve
             <w:p xmlns:w="{Ns.W}" xmlns:wp="{Ns.Wp}"><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="6000000" cy="900000"/><wp:docPr id="5" name="Ablauf"/><wp:cNvGraphicFramePr/>{graphic}</wp:inline></w:drawing></w:r></w:p>
             """));
         var file = server.OpenWebUi.Put("a", "smartart.docx", package.Save());
-        Assert.Contains("⟦boxes of the SmartArt:\n    Analyse\n    **Umsetzung**\n      Schulung\n    Betrieb⟧", await server.ReadAsync("read_docx", new { file }), StringComparison.Ordinal);
+        var shown = await server.ReadAsync("read_docx", new { file });
+        Assert.Contains("⟦boxes of the SmartArt:\n    Analyse\n    **Umsetzung**\n      Schulung\n    Betrieb⟧", shown, StringComparison.Ordinal);
+
+        // Gibt das Modell den Block so zurück, wie es ihn gelesen hat, landen die Felder nicht als Text im Dokument.
+        var (same, unchanged, _) = await EditAsync("docx", file, JsonSerializer.Serialize(new { replace_blocks = new[] { new { blocks = "2", content = shown[shown.IndexOf("[2]", StringComparison.Ordinal)..] } } }));
+        Assert.Contains("nothing was changed", unchanged["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(["Vorher", ""], same.Tree("word/document.xml").Element(Ns.W + "body")!.Elements(Ns.W + "p").Select(paragraph => paragraph.Descendants(Ns.W + "t").TextOf()));
 
         var (_, answer, result) = await EditAsync("docx", file, """{"track_changes": true, "change_smartart": [{"block": 2, "text": "Analyse\n**Umsetzung**\n  Schulung\n  Abnahme\nBetrieb"}]}""");
         Assert.Contains("Schulung\n      Abnahme\n    Betrieb⟧", await server.ReadAsync("read_docx", new { file = result }), StringComparison.Ordinal);

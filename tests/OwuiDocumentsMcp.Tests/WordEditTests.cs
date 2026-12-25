@@ -36,6 +36,15 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
     /// </summary>
     private async Task<(XElement Body, JsonNode Answer)> EditAsync(byte[] original, string changes)
     {
+        var edit = await EditAsync(server, original, changes);
+        return (Body(edit.Direct), edit.Answer);
+    }
+
+    /// <summary>Die Dateien eines Laufs: direkt geändert, als Überarbeitung, und diese vom Server abgelehnt und angenommen.</summary>
+    internal sealed record Edit(JsonNode Answer, byte[] Direct, byte[] Tracked, byte[] Rejected, byte[] Accepted);
+
+    internal static async Task<Edit> EditAsync(ServerFixture server, byte[] original, string changes)
+    {
         var template = server.OpenWebUi.Put("a", "handbuch.docx", original);
         JsonNode Call(bool isTracked)
         {
@@ -55,13 +64,15 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
 
         // Der Server selbst kommt beim Ablehnen und Annehmen zum selben Ergebnis.
         var marked = server.OpenWebUi.Put("a", "markiert.docx", tracked);
+        var files = new List<byte[]>();
         foreach (var (verdict, expected) in new[] { ("reject_changes", rejected), ("accept_changes", accepted) })
         {
             var (_, resolved) = await server.CreateAsync("create_docx", new JsonObject { ["filename"] = "fertig", ["template"] = marked, [verdict] = "all" });
             Assert.Equal(Review.Show(expected).Select(WithoutIds), Review.Show(Body(resolved)).Select(WithoutIds));
+            files.Add(resolved);
         }
 
-        return (Body(direct), answer);
+        return new Edit(answer, direct, tracked, files[0], files[1]);
 
         static string WithoutIds(string line) => Regex.Replace(line, " (id|r:embed)=\"[^\"]*\"", "");
     }

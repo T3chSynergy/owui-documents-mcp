@@ -37,6 +37,12 @@ internal sealed class SlidePainter : IDisposable
     private List<Sheet> _sheets = [];
     private int _number;
 
+    /// <summary>Beim Messen: je Form die Fläche in Punkt, die sie bedeckt.</summary>
+    private List<(Shape Shape, SKRect Area)>? _seen;
+
+    /// <summary>Die Form der Folie, des Layouts oder des Masters, zu der gerade gezeichnet wird. In einer Gruppe ist es die Gruppe.</summary>
+    private Shape? _whole;
+
     public SlidePainter(Presentation deck)
     {
         _deck = deck;
@@ -57,25 +63,59 @@ internal sealed class SlidePainter : IDisposable
     /// <summary>Das Bild einer Folie und was daran auffällt, z. B. Text, der nicht in seinen Rahmen passt.</summary>
     public (Picture Picture, IReadOnlyList<string> Hints) Draw(int number)
     {
-        _number = number;
-        _hints.Clear();
         var info = new SKImageInfo((int)Math.Ceiling(_size.Width * _scale), (int)Math.Ceiling(_size.Height * _scale), SKColorType.Rgba8888, SKAlphaType.Opaque);
         using var surface = SKSurface.Create(info) ?? throw new DocumentException("The slide cannot be drawn.");
-        _canvas = surface.Canvas;
-        _canvas.Clear(SKColors.White);
-        _canvas.Scale(_scale);
-        using (_brush = new Brush(_canvas, Package))
+        surface.Canvas.Clear(SKColors.White);
+        surface.Canvas.Scale(_scale);
+        Paint(number, surface.Canvas);
+        return (PictureConverter.Encode($"slide{number}", surface), [.. _hints]);
+    }
+
+    /// <summary>
+    /// Was auf einer Folie wo zu sehen ist: je Form der Folie, des Layouts und des Masters die Fläche, die sie bedeckt.
+    /// Von einem Textfeld ohne Füllung und Rahmen ist das nur der Text, mit einem Zuschlag für andere Schriften. So
+    /// findet sich freier Platz auch in einem Platzhalter, der über die ganze Folie reicht und drei Zeilen enthält.
+    /// </summary>
+    public IReadOnlyList<(Shape Shape, Box Area)> Measure(int number)
+    {
+        // Gezeichnet wird wie sonst, nur ohne Bilder und auf eine winzige Fläche. So gelten dieselben Regeln wie im Bild.
+        using var surface = SKSurface.Create(new SKImageInfo(8, 8)) ?? throw new DocumentException("The slide cannot be measured.");
+        var seen = _seen = [];
+        try
+        {
+            Paint(number, surface.Canvas);
+        }
+        finally
+        {
+            _seen = null;
+        }
+
+        static long Emu(float points) => (long)Math.Round(points * (double)EmuPerPoint);
+        return [.. seen.Select(entry => (entry.Shape, new Box(Emu(entry.Area.Left), Emu(entry.Area.Top), Emu(entry.Area.Width), Emu(entry.Area.Height))))];
+    }
+
+    private void Paint(int number, SKCanvas canvas)
+    {
+        _number = number;
+        _hints.Clear();
+        _canvas = canvas;
+        using (_brush = new Brush(_canvas, Package) { SkipsPictures = _seen is not null })
         {
             var slide = _deck.Slides[number - 1];
             var layout = _deck.LayoutOf(slide);
             var sheets = _sheets = Sheets(slide, layout);
-            DrawBackground(sheets);
+            if (_seen is null)
+            {
+                DrawBackground(sheets);
+            }
+
             // Von hinten nach vorn. Platzhalter von Master und Layout sind nur Muster und bleiben unsichtbar.
             // showMasterSp="0" blendet alles aus, was dahinter liegt.
             foreach (var sheet in Enumerable.Reverse(sheets.Take(sheets.FindIndex(sheet => !sheet.Root.Flag("showMasterSp", fallback: true)) is >= 0 and var last ? last + 1 : sheets.Count)))
             {
                 foreach (var shape in Shapes(Presentation.Tree(sheet.Root)).Where(shape => sheet.Part == slide || shape.Placeholder is null))
                 {
+                    _whole = shape;
                     DrawShape(shape, new Frame(sheet, layout));
                 }
             }
@@ -85,8 +125,25 @@ internal sealed class SlidePainter : IDisposable
                 Hint($"gray box instead of {string.Join(", ", _brush.Unreadable)}, this image format cannot be drawn here");
             }
         }
+    }
 
-        return (PictureConverter.Encode($"slide{number}", surface), [.. _hints]);
+    /// <summary>Merkt sich beim Messen eine Fläche, die die Form bedeckt, zu der gerade gezeichnet wird.</summary>
+    /// <param name="area">Die Fläche in der Form, so gedreht und verschoben wie die Zeichenfläche gerade.</param>
+    private void Mark(SKRect area)
+    {
+        if (_seen is null || _whole is null)
+        {
+            return;
+        }
+
+        var covered = _canvas.TotalMatrix.MapRect(area);
+        if (_seen.Count > 0 && ReferenceEquals(_seen[^1].Shape, _whole))
+        {
+            covered = SKRect.Union(_seen[^1].Area, covered);
+            _seen.RemoveAt(_seen.Count - 1);
+        }
+
+        _seen.Add((_whole, covered));
     }
 
     /// <summary>Folie, Layout und Master, soweit sie zu sehen sind.</summary>
@@ -172,7 +229,7 @@ internal sealed class SlidePainter : IDisposable
 
     private void DrawShape(Shape shape, Frame frame)
     {
-        if (_clock.Elapsed > MaxTime)
+        if (_seen is null && _clock.Elapsed > MaxTime)
         {
             throw new DocumentException($"Drawing slide {_number} takes too long. Use read_pptx instead.");
         }
@@ -311,6 +368,12 @@ internal sealed class SlidePainter : IDisposable
                 _canvas.DrawPath(piece.Path, line!);
                 _brush.Arrows(piece.Path, lines, line!);
             }
+
+            // Ohne Füllung und Linie ist von der Form selbst nichts zu sehen, nur ihr Text.
+            if (line is not null || picture is not null || shape.Node.Flag("useBgFill") || fill is { Name.LocalName: not "noFill" })
+            {
+                Mark(area);
+            }
         }
 
         foreach (var piece in geometry.Outlines)
@@ -426,6 +489,16 @@ internal sealed class SlidePainter : IDisposable
             Hint("Arabic and Hebrew letters are drawn in the wrong order here, PowerPoint shows them correctly");
         }
 
+        // Mit den Schriften auf dem Rechner der Person braucht der Text oft etwas mehr Platz, mit einer Ersatzschrift erst recht.
+        var extra = _fonts.Missing.Count > 0 ? 0.2f : 0.1f;
+        if (_seen is not null && flow.Bounds(new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top)), columns, gap, extra, out var taller) is { } covered)
+        {
+            // Er wächst von dort weg, wo er verankert ist.
+            taller += covered.Height * extra / 2;
+            var (up, down) = Setting("anchor") switch { "ctr" => (taller / 2, taller / 2), "b" => (taller, 0f), _ => (0f, taller) };
+            Mark(new SKRect(covered.Left, covered.Top - up, covered.Right, covered.Bottom + down));
+        }
+
         flow.Draw(_canvas, new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top)), columns, gap);
         // Ein Rahmen, der mit dem Text wächst, fällt nur auf, wenn der Text den Rand der Folie erreicht.
         var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
@@ -471,6 +544,11 @@ internal sealed class SlidePainter : IDisposable
         if (data?.Element(Ns.A + "tbl") is { } table)
         {
             DrawTable(shape, table, size, frame);
+        }
+        else if (_seen is not null)
+        {
+            // Diagramm, SmartArt oder Objekt füllen ihren Rahmen aus.
+            Mark(new SKRect(0, 0, size.Width, size.Height));
         }
         else if (Package.Relation(frame.Sheet.Part, data?.Element(Ns.C + "chart")?.Get(Ns.R + "id")) is { } chart && Package.Contains(chart.Target))
         {
@@ -543,6 +621,9 @@ internal sealed class SlidePainter : IDisposable
     {
         var styles = Package.Related(_deck.Main, "tableStyles").FirstOrDefault() is { } part ? Package.Tree(part) : null;
         var height = new TablePainter(_brush, _fonts, frame.Sheet, styles, _deck.Root.Element(Ns.P + "defaultTextStyle"), Number).Draw(table);
+        // Eine Tabelle ist so breit wie ihre Spalten und so hoch wie ihr Text, auch wenn ihr Rahmen kleiner ist.
+        var width = table.Element(Ns.A + "tblGrid")?.Elements(Ns.A + "gridCol").Sum(column => Math.Clamp(column.Long("w"), 0, 100_000_000) / EmuPerPoint) ?? 0;
+        Mark(new SKRect(0, 0, Math.Max(size.Width, width), Math.Max(size.Height, height)));
         var top = Place(shape, frame).Top;
         if (top + height > _size.Height + Tolerance && height > size.Height + Tolerance)
         {

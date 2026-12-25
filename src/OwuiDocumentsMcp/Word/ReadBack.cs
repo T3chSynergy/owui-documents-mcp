@@ -15,17 +15,22 @@ internal sealed partial class ReadBack
 
     private readonly List<XElement> _old;
     private readonly List<string> _texts = [];
+    private readonly bool _isBody;
 
-    public ReadBack(WordParts parts, List<XElement> old)
+    /// <param name="parts">Das Dokument.</param>
+    /// <param name="old">Die alten Blöcke, oder die Zelle oder Note, deren Text ersetzt wird.</param>
+    /// <param name="part">Teil des Pakets, in dem sie stehen. Ohne Angabe der Textkörper.</param>
+    public ReadBack(WordParts parts, List<XElement> old, string? part = null)
     {
         _old = old;
+        _isBody = part is null;
         // Tabellen in Tabellen bleiben im Ganzen.
         var nested = old.SelectMany(block => block.Descendants(W + "tbl")).ToHashSet();
         var reader = new TableReader(parts);
         Keepsakes.AddRange(nested.Where(table => !table.Ancestors(W + "tbl").Any(nested.Contains)).Select(table => new Keepsake(reader.Nested(table), [table])));
         foreach (var paragraph in old.SelectMany(block => block.DescendantsAndSelf(W + "p")).Where(paragraph => !paragraph.Ancestors().Any(outer => outer.Name == W + "txbxContent" || nested.Contains(outer))))
         {
-            var units = new ParagraphText(parts.Package, parts.Main, paragraph).Units;
+            var units = new ParagraphText(parts.Package, part ?? parts.Main, paragraph).Units;
             _texts.Add(string.Concat(units.Select(unit => unit.IsFixed ? " " : unit.Text)));
             Keepsakes.AddRange(units.Where(unit => unit.IsFixed && unit.Text.Length > 0).Select(unit =>
                 new Keepsake(unit.Text, unit.Node.Parent!.Name == W + "r"
@@ -39,10 +44,30 @@ internal sealed partial class ReadBack
     /// <summary>Was der neue Text nicht mehr nennt.</summary>
     public List<string> Lost { get; } = [];
 
+    /// <summary>
+    /// Fuß- und Endnoten der alten Blöcke, deren Text der neue Text nennt: Zeilen wie "[^2]: Text", so wie read_docx sie
+    /// unter dem Block zeigt.
+    /// </summary>
+    public List<(string Mark, string Text)> Notes { get; } = [];
+
     /// <summary>Bereitet den neuen Text auf.</summary>
     /// <param name="text">Der Text vom Modell.</param>
     /// <param name="number">Nummer des ersten alten Blocks.</param>
-    public string Prepare(string text, int number) => Escape(Mark(Unquote(text.ReplaceLineEndings("\n"), number)));
+    public string Prepare(string text, int number)
+    {
+        text = Unquote(text.ReplaceLineEndings("\n"), number);
+        if (!_isBody)
+        {
+            return Escape(Mark(text));
+        }
+
+        // Die Zeilen zu neuen Fußnoten kommen erst danach wieder dazu. Was darin steht, ist neuer Text und nennt nichts Altes.
+        var marks = _old.SelectMany(Word.Notes.References).Select(Word.Notes.MarkOf).ToHashSet();
+        var fresh = new List<(string Mark, string Text)>();
+        text = Word.Notes.TakeLines(text, mark => marks.Contains(mark), Notes);
+        text = Escape(Mark(Word.Notes.TakeLines(text, _ => true, fresh)));
+        return fresh.Count == 0 ? text : $"{text}\n\n{string.Join('\n', fresh.Select(note => $"[^{note.Mark}]: {note.Text}"))}";
+    }
 
     /// <summary>Entfernt, was nur read_docx dazuschreibt: Blocknummern, Kommentare und Klammern um Änderungen.</summary>
     private string Unquote(string text, int number)
@@ -66,6 +91,12 @@ internal sealed partial class ReadBack
         if (names.Overlaps(["ins", "del", "moveTo", "moveFrom"]))
         {
             text = ChangeMark().Replace(text, "");
+        }
+
+        if (names.Contains("drawing"))
+        {
+            // Die Zahlen eines Diagramms und die Felder einer SmartArt-Grafik zeigt read_docx nur an. Sie ändern sich über change_charts und change_smartart.
+            text = DataLines().Replace(text, "");
         }
 
         return text;
@@ -158,6 +189,9 @@ internal sealed partial class ReadBack
 
     [GeneratedRegex(@"^[ \t]*⟦comment \d+ by [^\n]*\n?", RegexOptions.Multiline)]
     private static partial Regex CommentLine();
+
+    [GeneratedRegex(@"^[ \t]*⟦(?:data of the |boxes of the SmartArt:)[^⟧]*⟧[ \t]*\n?", RegexOptions.Multiline)]
+    private static partial Regex DataLines();
 
     // Dieselben Sternchen vor und nach einer Markierung heben sich auf, sobald sie wegfällt.
     [GeneratedRegex(@"(\*{1,3}|~~|)(?:⟦comment \d+: |⟧)\1")]

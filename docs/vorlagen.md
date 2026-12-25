@@ -10,7 +10,8 @@ benutzen darf. Vertrauliches gehört deshalb nicht hinein.
 
 ## Platzhalter
 
-Platzhalter schreibt man direkt in die Datei. Sie behalten die Formatierung ihrer Umgebung.
+Platzhalter schreibt man direkt in die Datei. Sie behalten die Formatierung ihrer Umgebung. In Word stehen sie im
+Text, in Kopf- und Fußzeilen oder in Fußnoten.
 
 | Schreibweise | Bedeutung |
 | --- | --- |

@@ -36,6 +36,7 @@ internal sealed partial class WordEditor
         Parts = new WordParts(package ?? Package.Load(Resource.Read("blank.docx")));
         Images = images ?? new Dictionary<string, byte[]>();
         Comments = new Comments(Parts, author);
+        Notes = new Notes(this);
         Language = language;
         _author = author;
         Removal = new Removal(Parts, () => Revisions, Warnings);
@@ -45,12 +46,14 @@ internal sealed partial class WordEditor
             Parts.Part("styles")!.Descendants(W + "lang").ToList().ForEach(node => node.Set(W + "val", language));
         }
 
-        _drawings = Parts.TextRoots().SelectMany(entry => entry.Root.Descendants(Ns.Wp + "docPr")).Select(node => node.Int("id")).Append(0).Max();
+        _drawings = Parts.TextRoots().Concat(Parts.NoteRoots()).SelectMany(entry => entry.Root.Descendants(Ns.Wp + "docPr")).Select(node => node.Int("id")).Append(0).Max();
     }
 
     public WordParts Parts { get; }
 
     public Comments Comments { get; }
+
+    public Notes Notes { get; }
 
     public Removal Removal { get; }
 
@@ -129,6 +132,16 @@ internal sealed partial class WordEditor
             foreach (var paragraph in root.Descendants(W + "p").ToList())
             {
                 FillParagraph(part, paragraph, values, null, blockMarker);
+            }
+        }
+
+        // In einer Fuß- oder Endnote steht der Wert immer in ihrer Zeile. Als eigener Block nähme er der Note ihre Nummer.
+        foreach (var paragraph in Parts.NoteRoots().SelectMany(entry => entry.Root.Descendants(W + "p")).ToList())
+        {
+            var nodes = WordParts.OwnTextNodes(paragraph);
+            if (Placeholders.Substitute(nodes, values, null))
+            {
+                nodes.ForEach(SplitLines);
             }
         }
     }
@@ -249,11 +262,14 @@ internal sealed partial class WordEditor
         }
     }
 
-    /// <summary>Ersetzt Wortlaut im ganzen Dokument, außer in Blöcken, die ohnehin wegfallen oder neu geschrieben werden.</summary>
+    /// <summary>
+    /// Ersetzt Wortlaut im ganzen Dokument, auch in Fuß- und Endnoten, außer in Blöcken, die ohnehin wegfallen oder neu
+    /// geschrieben werden.
+    /// </summary>
     public Dictionary<string, int> Replace(IReadOnlyDictionary<string, string> replacements, IReadOnlySet<XElement> without)
     {
         var counts = replacements.Keys.ToDictionary(key => key, _ => 0);
-        var paragraphs = Parts.TextRoots().SelectMany(entry => entry.Root.Descendants(W + "p"))
+        var paragraphs = Parts.TextRoots().Concat(Parts.NoteRoots()).SelectMany(entry => entry.Root.Descendants(W + "p"))
             .Where(paragraph => without.Count == 0 || !paragraph.AncestorsAndSelf().Any(without.Contains));
         foreach (var paragraph in paragraphs.ToList())
         {
@@ -400,8 +416,10 @@ internal sealed partial class WordEditor
         return added;
     }
 
-    /// <summary>Text mit Auszeichnungen für eine Tabellenzelle.</summary>
-    public XElement Line(string text) => new MarkdownRenderer(this, Parts.Main, Parts.Body, null).Line(text);
+    /// <summary>Text mit Auszeichnungen für eine Tabellenzelle oder eine Fußnote.</summary>
+    /// <param name="text">Der Text in einer Zeile.</param>
+    /// <param name="part">Teil des Pakets, in den er kommt. Dort entstehen die Beziehungen für Links und Bilder.</param>
+    public XElement Line(string text, string? part = null) => new MarkdownRenderer(this, part ?? Parts.Main, Parts.Body, null).Line(text);
 
     /// <summary>Übernimmt das Format eines vorhandenen Absatzes derselben Art: Text, Überschrift oder Listenpunkt derselben Ebene.</summary>
     private XElement? Adopt(XElement paragraph, List<XElement> models)
@@ -473,7 +491,6 @@ internal sealed partial class WordEditor
         return copies;
     }
 
-    /// <summary>Jede Fußnote gehört zu genau einem Verweis. Eine zweite Stelle braucht deshalb eine eigene.</summary>
     /// <summary>Entfernt, was es nur einmal geben darf oder was zu den Überarbeitungen des Originals gehört.</summary>
     private void Neutralize(XElement holder)
     {
@@ -509,6 +526,7 @@ internal sealed partial class WordEditor
         holder.Descendants().Attributes().Where(attribute => attribute.Name.LocalName is "paraId" or "textId").Remove();
     }
 
+    /// <summary>Jede Fußnote gehört zu genau einem Verweis. Eine zweite Stelle braucht deshalb eine eigene.</summary>
     private void CopyNote(XElement reference, string kind)
     {
         var notes = Parts.Part(kind + "s");
@@ -520,6 +538,7 @@ internal sealed partial class WordEditor
             copy.Set(W + "id", id);
             notes.Add(copy);
             reference.Set(W + "id", id);
+            Notes.Created(kind, id);
         }
     }
 
@@ -724,8 +743,8 @@ internal sealed partial class WordEditor
     [GeneratedRegex(@"^\s*(TOC|REF|PAGEREF|NOTEREF|INDEX|SEQ)\b", RegexOptions.IgnoreCase)]
     private static partial Regex StaleField();
 
-    /// <summary>Was in settings.xml laut Schema auf updateFields folgt.</summary>
-    private static readonly HashSet<string> AfterUpdateFields =
+    /// <summary>Was in settings.xml laut Schema auf updateFields folgt, in dieser Reihenfolge.</summary>
+    internal static readonly string[] AfterUpdateFields =
     [
         "hdrShapeDefaults", "footnotePr", "endnotePr", "compat", "docVars", "rsids", "mathPr", "attachedSchema", "themeFontLang",
         "clrSchemeMapping", "doNotIncludeSubdocsInStats", "doNotAutoCompressPictures", "forceUpgrade", "captions", "readModeInkLockDown",
