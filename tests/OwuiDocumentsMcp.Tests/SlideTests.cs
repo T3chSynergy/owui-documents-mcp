@@ -214,20 +214,6 @@ public sealed class SlideTests(ServerFixture server) : IClassFixture<ServerFixtu
         // Einen Schnitt, den die Familie nicht hat, meldet der Server weiter als fehlend.
         fonts.Face("Segoe UI Condensed", bold: false, italic: false);
         Assert.Equal(["Segoe UI Condensed"], fonts.Missing);
-
-        // Vorläufig, für einen Lauf der CI: Was Windows selbst unter diesen Namen findet und was der Server daraus macht.
-        if (OperatingSystem.IsWindows())
-        {
-            using var others = new FontBook();
-            var facts = new[] { "Segoe UI Semibold", "Calibri", "Calibri Light", "Arial Black", "Arial Narrow" }.Select(name =>
-            {
-                var face = others.Face(name, bold: false, italic: false);
-                return $"{name}: {SKFontManager.Default.MatchFamily(name)?.FamilyName ?? "-"} / {face.FamilyName} {face.FontWeight} {face.FontWidth}";
-            });
-            Assert.Equal(
-                "Segoe UI Semibold: - / Segoe UI 600 5; Calibri: Calibri / Calibri 400 5; Calibri Light: - / Calibri 300 5; Arial Black: - / Arial 900 5; Arial Narrow: - / Segoe UI 400 5; fehlt: Arial Narrow",
-                $"{string.Join("; ", facts)}; fehlt: {string.Join(", ", others.Missing)}");
-        }
     }
 
     [Fact]

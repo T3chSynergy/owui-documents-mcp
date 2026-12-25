@@ -90,7 +90,8 @@ public sealed class ImageTests(ServerFixture server) : IClassFixture<ServerFixtu
     public void Svg_text_takes_the_font_the_system_offers_for_a_name()
     {
         // Linux hat kein Arial, aber oft eine Schrift mit denselben Maßen. Ohne eine solche gibt es nichts zu prüfen.
-        using var known = SKFontManager.Default.MatchFamily("Arial");
+        // Die Schrift teilen sich alle, die danach fragen. Sie wird deshalb nicht freigegeben.
+        var known = SKFontManager.Default.MatchFamily("Arial");
         if (known is null)
         {
             return;
