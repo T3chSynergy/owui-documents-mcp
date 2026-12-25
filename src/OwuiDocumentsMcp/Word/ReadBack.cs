@@ -15,17 +15,24 @@ internal sealed partial class ReadBack
 
     private readonly List<XElement> _old;
     private readonly List<string> _texts = [];
+    private readonly bool _isBody;
+    private readonly NoteMarks _marks;
 
-    public ReadBack(WordParts parts, List<XElement> old)
+    /// <param name="parts">Das Dokument.</param>
+    /// <param name="old">Die alten Blöcke, oder die Zelle oder Note, deren Text ersetzt wird.</param>
+    /// <param name="part">Teil des Pakets, in dem sie stehen. Ohne Angabe der Textkörper.</param>
+    public ReadBack(WordParts parts, List<XElement> old, string? part = null)
     {
         _old = old;
+        _isBody = part is null;
+        _marks = parts.NoteMarks;
         // Tabellen in Tabellen bleiben im Ganzen.
         var nested = old.SelectMany(block => block.Descendants(W + "tbl")).ToHashSet();
         var reader = new TableReader(parts);
         Keepsakes.AddRange(nested.Where(table => !table.Ancestors(W + "tbl").Any(nested.Contains)).Select(table => new Keepsake(reader.Nested(table), [table])));
         foreach (var paragraph in old.SelectMany(block => block.DescendantsAndSelf(W + "p")).Where(paragraph => !paragraph.Ancestors().Any(outer => outer.Name == W + "txbxContent" || nested.Contains(outer))))
         {
-            var units = new ParagraphText(parts.Package, parts.Main, paragraph).Units;
+            var units = new ParagraphText(parts.Package, part ?? parts.Main, paragraph, parts.NoteMarks).Units;
             _texts.Add(string.Concat(units.Select(unit => unit.IsFixed ? " " : unit.Text)));
             Keepsakes.AddRange(units.Where(unit => unit.IsFixed && unit.Text.Length > 0).Select(unit =>
                 new Keepsake(unit.Text, unit.Node.Parent!.Name == W + "r"
@@ -39,10 +46,52 @@ internal sealed partial class ReadBack
     /// <summary>Was der neue Text nicht mehr nennt.</summary>
     public List<string> Lost { get; } = [];
 
+    /// <summary>
+    /// Fuß- und Endnoten der alten Blöcke, deren Text der neue Text nennt: Zeilen wie "[^2]: Text", so wie read_docx sie
+    /// unter dem Block zeigt.
+    /// </summary>
+    public List<(string Mark, string Text)> Notes { get; } = [];
+
     /// <summary>Bereitet den neuen Text auf.</summary>
     /// <param name="text">Der Text vom Modell.</param>
     /// <param name="number">Nummer des ersten alten Blocks.</param>
-    public string Prepare(string text, int number) => Escape(Mark(Unquote(text.ReplaceLineEndings("\n"), number)));
+    public string Prepare(string text, int number)
+    {
+        text = Unquote(text.ReplaceLineEndings("\n"), number);
+        if (!_isBody)
+        {
+            return Escape(Mark(text));
+        }
+
+        // Die Zeilen zu neuen Fußnoten kommen erst danach wieder dazu. Was darin steht, ist neuer Text und nennt nichts Altes.
+        var marks = _old.SelectMany(NoteMarks.References).Select(_marks.Of).Distinct().ToList();
+        var fresh = new List<(string Mark, string Text)>();
+        text = Word.Notes.TakeLines(text, marks.Contains, Notes);
+        text = Escape(Mark(Rename(Word.Notes.TakeLines(text, _ => true, fresh), marks, fresh)));
+        return fresh.Count == 0 ? text : $"{text}\n\n{string.Join('\n', fresh.Select(note => $"[^{note.Mark}]: {note.Text}"))}";
+    }
+
+    /// <summary>Zeichen, die das Modell anders geschrieben hat, als read_docx sie zeigt, und die Note, die damit gemeint war.</summary>
+    public List<(string Written, string Meant)> Renamed { get; } = [];
+
+    /// <summary>
+    /// Manche Modelle zählen die Fußnoten selbst weiter, wenn davor eine dazukommt, oder haben noch die Nummern einer
+    /// älteren Fassung im Kopf. Fehlen im neuen Text genau so viele alte Noten, wie er unbekannte Zeichen ohne eigenen Text
+    /// nennt, sind diese gemeint, in derselben Reihenfolge. Sonst ginge die Note verloren, und ihr Zeichen stünde als Text da.
+    /// </summary>
+    private string Rename(string text, List<string> marks, List<(string Mark, string Text)> fresh)
+    {
+        var used = Word.Notes.Reference().Matches(text).Select(match => match.Groups[1].Value).Distinct().ToList();
+        var lost = marks.Where(mark => !used.Contains(mark)).ToList();
+        var open = used.Where(mark => !marks.Contains(mark) && !fresh.Exists(note => note.Mark == mark) && Word.Notes.IsPlain(mark)).ToList();
+        if (lost.Count == 0 || lost.Count != open.Count)
+        {
+            return text;
+        }
+
+        Renamed.AddRange(open.Zip(lost));
+        return Word.Notes.Reference().Replace(text, match => open.IndexOf(match.Groups[1].Value) is var index and >= 0 ? $"[^{lost[index]}]" : match.Value);
+    }
 
     /// <summary>Entfernt, was nur read_docx dazuschreibt: Blocknummern, Kommentare und Klammern um Änderungen.</summary>
     private string Unquote(string text, int number)
@@ -66,6 +115,12 @@ internal sealed partial class ReadBack
         if (names.Overlaps(["ins", "del", "moveTo", "moveFrom"]))
         {
             text = ChangeMark().Replace(text, "");
+        }
+
+        if (names.Contains("drawing"))
+        {
+            // Die Zahlen eines Diagramms und die Felder einer SmartArt-Grafik zeigt read_docx nur an. Sie ändern sich über change_charts und change_smartart.
+            text = DataLines().Replace(text, "");
         }
 
         return text;
@@ -136,6 +191,12 @@ internal sealed partial class ReadBack
 
     public void WarnAboutLosses(WordEditor editor, string place)
     {
+        if (Renamed.Count > 0)
+        {
+            editor.Warnings.Add($"{place}: {string.Join(", ", Renamed.Select(pair => $"[^{pair.Written}] was taken as the note [^{pair.Meant}]"))}, "
+                + "because the text has no other mark for it. Notes keep the mark that read_docx shows for the file. If you meant a new footnote, add a line with its text.");
+        }
+
         if (Lost.Count > 0)
         {
             editor.Warnings.Add($"{place}: the new text leaves out {string.Join(", ", Lost.Distinct().Take(10).Select(shown => shown.Length > 80 ? shown[..80] + "…" : shown))}. "
@@ -158,6 +219,9 @@ internal sealed partial class ReadBack
 
     [GeneratedRegex(@"^[ \t]*⟦comment \d+ by [^\n]*\n?", RegexOptions.Multiline)]
     private static partial Regex CommentLine();
+
+    [GeneratedRegex(@"^[ \t]*⟦(?:data of the |boxes of the SmartArt:)[^⟧]*⟧[ \t]*\n?", RegexOptions.Multiline)]
+    private static partial Regex DataLines();
 
     // Dieselben Sternchen vor und nach einer Markierung heben sich auf, sobald sie wegfällt.
     [GeneratedRegex(@"(\*{1,3}|~~|)(?:⟦comment \d+: |⟧)\1")]

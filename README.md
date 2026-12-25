@@ -15,14 +15,17 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 - **Bilder und Schaubilder einfügen.** In Word und PowerPoint kommen hochgeladene oder in Open WebUI erzeugte Bilder.
   Ablaufdiagramme und andere Schaubilder schreibt das Modell als Mermaid oder SVG, und der Server zeichnet sie.
 - **Folien ansehen.** Der Server zeichnet Folien als Bild. Ein Modell mit Bildverständnis prüft damit, wie seine
-  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
+  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt. Ändert das Modell eine
+  vorhandene Folie und passt ein Text danach nicht mehr, steht das gleich in der Antwort des Servers. So erfährt es auch
+  ein Modell ohne Bildverständnis.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
-  Absätze, Tabellenzeilen und Bilder. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter ein oder löscht sie,
-  und alle Formeln, Diagramme und Regeln passen sich an. In PowerPoint ordnet, verdoppelt und löscht es Folien und
-  ändert einzelne Formen und Tabellen. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word.
-  Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und
-  Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
+  Absätze, Tabellenzeilen und Bilder und setzt Fußnoten. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter
+  ein oder löscht sie, und alle Formeln, Diagramme und Regeln passen sich an. In PowerPoint ordnet, verdoppelt und
+  löscht es Folien, ändert einzelne Formen und Tabellen und setzt neue Textfelder, Tabellen, Diagramme und Bilder auf
+  eine vorhandene Folie. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word. Neuer Text sieht
+  aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und Animationen. Das Ergebnis
+  ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
   in Word einzeln annimmt oder ablehnt. Überarbeitungen, die schon im Dokument stehen, nimmt es an oder lehnt sie ab,
   alle auf einmal oder Absatz für Absatz. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
@@ -68,25 +71,27 @@ Danach genügen normale Bitten im Chat, zum Beispiel:
 - „Lösche Folie 4, zieh die Zeitplanung nach vorn und tausche das alte Logo gegen das angehängte.“
 - „Entferne in der Kalkulation die Spalte Rabatt und das Blatt Entwurf. Rechnet danach noch alles richtig?“
 - „Verdopple die Folie mit den Umsätzen und trag im Diagramm der Kopie die Zahlen für 2026 ein.“
+- „Belege im Konzept die Zahlen im Kapitel Kosten mit Fußnoten zur Quelle.“
+- „Setz auf die Folie mit dem Zeitplan neben den Text ein Diagramm mit den Quartalszahlen.“
 
 | Werkzeug | Aufgabe |
 | --- | --- |
 | `list_templates` | Vorlagen des Servers mit Beschreibung und benötigten Angaben |
 | `inspect_document` | Aufbau einer Datei oder Vorlage, immer der erste Schritt |
 | `read_xlsx` | Zellen mit Werten, Formeln und Ergebnissen, auf Wunsch mit Formaten |
-| `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Kommentaren und Änderungen |
+| `read_docx` | Text Block für Block mit Formatvorlagen, Tabellen, Fußnoten, Kommentaren und Änderungen |
 | `read_pptx` | Folien mit allen Formen, Tabellen, Diagrammdaten, SmartArt und Notizen |
 | `view_images` | Bilder aus einer Datei, damit das Modell sie selbst erkennt |
 | `view_slides` | Folien als Bild, damit das Modell ihr Aussehen prüft, mit Hinweis auf Text, der nicht passt |
-| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen, Diagramme, SmartArt und Bilder ändern, Änderungen markieren, vorhandene Überarbeitungen annehmen oder ablehnen, Kommentare schreiben |
+| `create_docx` | Word-Datei aus Markdown, aus einer Vorlage oder als bearbeitete Kopie: Blöcke einfügen, ersetzen, verschieben, löschen und formatieren, Tabellen, Diagramme, SmartArt und Bilder ändern, Fußnoten setzen und ändern, Änderungen markieren, vorhandene Überarbeitungen annehmen oder ablehnen, Kommentare schreiben |
 | `create_xlsx` | Excel-Datei mit Formeln, Tabellen und Diagrammen, aus einer Vorlage oder als bearbeitete Kopie: Zellen ändern, Zeilen, Spalten und Blätter einfügen und löschen, Blätter umbenennen und ordnen |
-| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, verdoppeln, ordnen und löschen, Formen verschieben, beschriften und löschen, Tabellen, Diagramme und SmartArt ändern, Bilder tauschen |
+| `create_pptx` | Präsentation mit Text, Tabellen, Diagrammen, Bildern und Schaubildern, aus einer Vorlage oder als bearbeitete Kopie: Folien einfügen, verdoppeln, ordnen und löschen, Formen verschieben, beschriften und löschen, neue Textfelder, Tabellen, Diagramme und Bilder auf vorhandene Folien setzen, Tabellen, Diagramme und SmartArt ändern, Bilder tauschen |
 
 Das Modell muss Werkzeuge aufrufen können. Der Parameter „Function Calling“ des Modells sollte in Open WebUI auf dem
 Standard stehen und nicht auf „Legacy“. Für `view_images` und `view_slides` braucht es ein Modell, das Bilder versteht. In
 Open WebUI muss bei diesem Modell die Fähigkeit „Vision“ eingeschaltet sein.
 
-Die Beschreibungen der zehn Werkzeuge sind zusammen rund 32.000 Zeichen lang. Mit den eigenen Werkzeugen von Open WebUI
+Die Beschreibungen der zehn Werkzeuge sind zusammen rund 35.000 Zeichen lang. Mit den eigenen Werkzeugen von Open WebUI
 begann eine Anfrage im Test mit 15.000 bis 20.000 Token. Bei lokal betriebenen Modellen muss das Kontextfenster dafür
 groß genug eingestellt sein.
 
@@ -134,14 +139,27 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Wörter darin. Eine Verschiebung gilt als Ganzes. Überarbeitungen in Kopf- und Fußzeilen erreicht es nur mit „alle“.
   Überarbeitungen an verbundenen Tabellenzellen und in Formeln lässt der Server stehen und nennt sie dem Modell, über
   sie entscheidet man in Word.
-- **Word bearbeiten:** Neue Fußnoten legt das Modell nicht an, und den Text vorhandener Fußnoten ändert es nicht. Kopf-
-  und Fußzeilen ändert es nur über Platzhalter und das Ersetzen von Wörtern. Seitenränder, Hoch- und Querformat und
-  die Formatvorlagen selbst bleiben, wie sie sind. Bekommt eine Tabelle eine Spalte mehr oder weniger, baut der Server
-  sie neu. Ihre Formatvorlage bleibt, eigene Rahmen, Farben und Spaltenbreiten gehen verloren. Neue Diagramme kommen in
-  Word als Bild.
-- **PowerPoint bearbeiten:** Auf einer vorhandenen Folie ergänzt das Modell nichts Neues, also kein Textfeld, Bild,
-  Diagramm und keine Tabelle. Es ändert, was da ist, oder legt eine neue Folie an. Farben und Füllungen von Formen und
-  das Layout einer vorhandenen Folie ändert es nicht, Notizen nur über das Ersetzen von Wörtern.
+- **Fußnoten in Word:** Das Modell setzt neue Fußnoten und ändert den Text vorhandener Fuß- und Endnoten. Eine neue
+  Fußnote besteht aus einem Absatz. Neue Endnoten legt es nicht an. In Kopf- und Fußzeilen und in Textfeldern gibt es
+  keine Fußnoten, das ist in Word auch so. Enthält eine vorhandene Fußnote eine Tabelle, ändert das Modell darin nur
+  einzelne Wörter. Das Modell sieht die Fußnoten mit der Nummer, die Word anzeigt, und zählt dafür von 1 an durch das
+  ganze Dokument. Zeigt Word etwas anderes, sagt der Server das dem Modell: wenn die Zählung auf jeder Seite oder in
+  jedem Abschnitt neu beginnt, nicht bei 1 anfängt, Buchstaben verwendet oder eine Fußnote in Text steht, der als
+  gelöscht markiert ist. Endnoten zeigt Word als i, ii, iii. In diesen Fällen nennt man dem Modell am besten die Stelle
+  im Text.
+- **Word bearbeiten:** Kopf- und Fußzeilen ändert das Modell nur über Platzhalter und das Ersetzen von Wörtern.
+  Seitenränder, Hoch- und Querformat und die Formatvorlagen selbst bleiben, wie sie sind. Bekommt eine Tabelle eine
+  Spalte mehr oder weniger, baut der Server sie neu. Ihre Formatvorlage bleibt, eigene Rahmen, Farben und
+  Spaltenbreiten gehen verloren. Neue Diagramme kommen in Word als Bild.
+- **Neues auf vorhandenen Folien:** Das Modell setzt Textfelder, Tabellen, Diagramme, Bilder und Schaubilder auf eine
+  vorhandene Folie. Nennt es keine Stelle, nimmt der Server einen leeren Platzhalter oder die größte freie Fläche. Ein
+  Text, der im selben Aufruf auf ein Diagramm, eine Tabelle oder ein Bild folgt, kommt direkt darunter, etwa als
+  Quellenangabe. Der Server misst dafür, was auf der Folie zu sehen ist, und rechnet bei Text einen Zuschlag ein, weil
+  Schriften auf anderen Rechnern breiter laufen können. Ist nichts frei, lehnt er ab, statt etwas zu überdecken. Das
+  Modell nennt dann eine Stelle, schafft Platz oder legt eine neue Folie an. Andere Formen wie Pfeile oder Rechtecke und
+  neue SmartArt legt es nicht an. Auf Folien, die erst im selben Aufruf entstehen, ergänzt es nichts.
+- **PowerPoint bearbeiten:** Farben und Füllungen von Formen und das Layout einer vorhandenen Folie ändert das Modell
+  nicht, Notizen nur über das Ersetzen von Wörtern.
 - **Excel gestalten:** Es gibt Zahlenformate, Spaltenbreiten und sechs feste Formate wie Kopfzeile oder Summe. Freie
   Farben und Rahmen, verbundene Zellen, bedingte Formate, Eingaberegeln und Namen legt das Modell nicht an. Es sortiert
   nicht und kopiert kein Blatt. Ein vorhandenes Diagramm löscht es nur zusammen mit seinem Blatt.

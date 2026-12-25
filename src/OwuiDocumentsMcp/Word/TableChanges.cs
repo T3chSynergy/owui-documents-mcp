@@ -172,7 +172,13 @@ internal sealed partial class TableChanges(WordEditor editor)
 
             var known = new ReadBack(_parts, [cell]);
             editor.Removal.Remember([cell]);
-            Write(cell, editor.Line(known.Prepare(text, 0)), new ParagraphRewriter(editor, known.Keepsakes));
+            var prepared = known.Prepare(text, 0);
+            foreach (var (mark, note) in known.Notes)
+            {
+                editor.Notes.Change(mark, note, $"{place}.cells.{address}, [^{mark}]");
+            }
+
+            Write(cell, editor.Line(prepared), new ParagraphRewriter(editor, known.Keepsakes));
             known.WarnAboutLosses(editor, $"{place}.cells.{address}");
         }
 
@@ -242,8 +248,12 @@ internal sealed partial class TableChanges(WordEditor editor)
             : cell.Node;
     }
 
-    /// <summary>Schreibt neuen Text in eine Zelle. Mehrere Absätze darin entsprechen den Zeilen des neuen Textes.</summary>
-    private void Write(XElement cell, XElement next, ParagraphRewriter rewriter)
+    /// <summary>Schreibt neuen Text in eine Zelle oder eine Fußnote. Mehrere Absätze darin entsprechen den Zeilen des neuen Textes.</summary>
+    /// <param name="cell">Die Zelle oder Note.</param>
+    /// <param name="next">Der neue Text als ein Absatz mit Zeilenumbrüchen.</param>
+    /// <param name="rewriter">Vergleicht alt und neu Wort für Wort.</param>
+    /// <param name="isBody">Ob die Zelle im Textkörper steht. Nur dort räumt <see cref="Removal"/> hinter gelöschten Absätzen auf.</param>
+    public void Write(XElement cell, XElement next, ParagraphRewriter rewriter, bool isBody = true)
     {
         var all = cell.Descendants(W + "p").Where(paragraph => !paragraph.Ancestors(W + "r").Any()).ToList();
         if (all.Count == 0)
@@ -315,7 +325,19 @@ internal sealed partial class TableChanges(WordEditor editor)
 
         foreach (var paragraph in old.Where((_, index) => !texts.Exists(entry => entry.Owner == index)))
         {
-            editor.Removal.Delete([paragraph]);
+            if (isBody)
+            {
+                editor.Removal.Delete([paragraph]);
+            }
+            else if (editor.Revisions is { } revisions)
+            {
+                revisions.DeleteBlock(paragraph);
+            }
+            else
+            {
+                paragraph.Remove();
+            }
+
             if (paragraph.Parent == cell && !paragraph.ElementsAfterSelf().Any())
             {
                 editor.Revisions?.KeepEnd(paragraph); // Eine Zelle endet immer mit einem Absatz.

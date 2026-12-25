@@ -70,7 +70,7 @@ internal sealed class DocumentTools(
         Tool<ReadDocxInput>(
             "read_docx",
             "Read Word file",
-            "Read a Word file block by block with styles, lists, tables, chart data, SmartArt, links, fields, images, notes, comments and tracked changes.",
+            "Read a Word file block by block with styles, lists, tables, chart data, SmartArt, links, fields, images, footnotes, endnotes, comments and tracked changes.",
             (input, token, cancel) => ReadAsync(input.File, token, file => DocumentService.ReadDocx(file, input, _options.MaxOutputCharacters), cancel)),
         Tool<ReadPptxInput>(
             "read_pptx",
@@ -103,7 +103,7 @@ internal sealed class DocumentTools(
 
             With a template its styles, headers, footers and page setup are used. `content` goes to {{content}} in the template, or to its end.
 
-            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `change_charts` and `change_smartart` change charts and SmartArt, `format` changes the look, and `replace` changes words everywhere. All block numbers in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `accept_changes` and `reject_changes` settle tracked changes that are already in the file. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
+            To edit an existing document, pass it as `template` and read the place with read_docx first. `insert` adds text between blocks, `replace_blocks` rewrites blocks, `delete_blocks` and `move_blocks` remove or move them, `change_tables` changes cells and rows, `change_footnotes` rewrites footnotes and endnotes, `change_charts` and `change_smartart` change charts and SmartArt, `format` changes the look, and `replace` changes words everywhere. All block numbers and note marks in a call mean the file as read_docx shows it. `track_changes` marks everything for review in Word. `accept_changes` and `reject_changes` settle tracked changes that are already in the file. `comments` adds comments or answers existing ones. All the rest of the document stays untouched.
             """,
             async (input, token, cancel) =>
             {
@@ -111,7 +111,7 @@ internal sealed class DocumentTools(
                 // Auch mehrzeilige Werte für Platzhalter dürfen Markdown mit Bildern sein.
                 var texts = (input.Values?.Values.OfType<string>().Where(text => text.Contains('\n', StringComparison.Ordinal)) ?? [])
                     .Concat(input.Insert?.Select(insert => insert.Content) ?? []).Concat(input.ReplaceBlocks?.Select(replacement => replacement.Content) ?? [])
-                    .Append(input.Content ?? "");
+                    .Concat(input.ChangeFootnotes?.Select(note => note.Value) ?? []).Append(input.Content ?? "");
                 var images = await ImagesAsync(token, texts.SelectMany(MarkdownText.ImageReferences).Concat(NewPictures(input.ReplaceImages)), cancel);
                 var result = await RunAsync(() => DocumentService.CreateDocx(input, source, images, _options), cancel);
                 return await StoreAsync(token, input.Filename, OfficeKind.Docx, result, cancel);
@@ -140,12 +140,13 @@ internal sealed class DocumentTools(
 
             The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
 
-            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
+            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `add_shapes` puts a new text box, table, chart, image or diagram on an existing slide. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
             """,
             async (input, token, cancel) =>
             {
                 var source = await TemplateAsync(token, input.Template, cancel);
-                var pictures = (input.Slides?.Select(slide => slide.Image).OfType<string>().Where(image => image.Trim().Length > 0) ?? []).Concat(NewPictures(input.ReplaceImages));
+                var pictures = (input.Slides?.Select(slide => slide.Image) ?? []).Concat(input.AddShapes?.Select(shape => shape.Image) ?? [])
+                    .OfType<string>().Where(image => image.Trim().Length > 0).Concat(NewPictures(input.ReplaceImages));
                 var images = await ImagesAsync(token, pictures, cancel);
                 var result = await RunAsync(() => DocumentService.CreatePptx(input, source, images, _options), cancel);
                 return await StoreAsync(token, input.Filename, OfficeKind.Pptx, result, cancel);

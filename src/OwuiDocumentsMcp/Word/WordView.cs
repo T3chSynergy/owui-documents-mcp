@@ -136,7 +136,7 @@ internal sealed class WordView
     private void AddNotes(List<string> lines)
     {
         static string Joined(XElement node) =>
-            string.Join(' ', node.Descendants(W + "p").Select(WordParts.PlainText).Where(text => text.Length > 0));
+            string.Join(' ', node.Descendants(W + "p").Select(paragraph => WordParts.PlainText(paragraph).Trim()).Where(text => text.Length > 0));
 
         if (_comments.Count > 0)
         {
@@ -159,18 +159,89 @@ internal sealed class WordView
             lines.Add("Track Changes is switched on, so new changes should be tracked too.");
         }
 
-        foreach (var (title, kind, mark) in new[] { ("Footnotes", "footnotes", ""), ("Endnotes", "endnotes", "e") })
+        // Die Noten stehen da in der Reihenfolge des Textes und mit der Nummer, die Word ihnen gibt.
+        foreach (var (title, kind) in new[] { ("Footnotes", "footnote"), ("Endnotes", "endnote") })
         {
-            var notes = _parts.Part(kind)?.Elements()
-                .Where(node => node.Get(W + "type") is not ("separator" or "continuationSeparator" or "continuationNotice"))
-                .Select(node => $"  [^{mark}{node.Get(W + "id")}] {Joined(node)}").ToList() ?? [];
+            var notes = _parts.NoteMarks.Entries.Where(entry => entry.Kind == kind).Select(entry => (entry.Mark, Found: Notes.Find(_parts, entry.Mark)))
+                .Where(entry => entry.Found is not null).Select(entry => $"  [^{entry.Mark}] {Joined(entry.Found!.Value.Note)}").ToList();
             if (notes.Count > 0)
             {
                 lines.Add($"{title}:");
                 lines.AddRange(notes);
             }
         }
+
+        if (_parts.NoteMarks.Hidden > 0)
+        {
+            lines.Add($"Notes in deleted text [-…-]: {_parts.NoteMarks.Hidden}. They have no mark here. Word counts them until the deletion is accepted, "
+                + "so the numbers the user sees can be higher than the marks.");
+        }
+
+        if (NoteNumbering() is { } numbering)
+        {
+            lines.Add(numbering);
+        }
     }
+
+    /// <summary>
+    /// Sagt, wo Word andere Nummern zeigt als die Zeichen, die von 1 an durch den ganzen Text zählen: Word kann auf jeder
+    /// Seite oder in jedem Abschnitt neu beginnen, bei einer anderen Zahl anfangen oder Buchstaben zeigen. Endnoten zeigt
+    /// es ohne andere Angabe als i, ii, iii. Nennt die Person eine Note bei ihrer Nummer, muss das Modell das wissen.
+    /// </summary>
+    private string? NoteNumbering()
+    {
+        var settings = _parts.Part("settings");
+        var sections = _parts.Body.Descendants(W + "sectPr").ToList();
+        var kinds = new List<string>();
+        foreach (var (kind, usual) in new[] { ("footnote", "decimal"), ("endnote", "lowerRoman") })
+        {
+            if (!_parts.NoteMarks.Entries.Exists(entry => entry.Kind == kind))
+            {
+                continue;
+            }
+
+            // Was ein Abschnitt nicht selbst festlegt, gilt für das ganze Dokument.
+            var whole = settings?.Element(W + $"{kind}Pr");
+            var places = sections.Select(section => section.Element(W + $"{kind}Pr")).DefaultIfEmpty().ToList();
+            List<string> Values(string name, string fallback) =>
+                [.. places.Select(place => place?.Element(W + name)?.Get(W + "val") ?? whole?.Element(W + name)?.Get(W + "val") ?? fallback).Distinct()];
+
+            var odd = new List<string>();
+            if (Values("numFmt", usual).Where(format => format != "decimal").ToList() is { Count: > 0 } formats)
+            {
+                odd.Add($"are shown as {string.Join(" or ", formats.Select(Shown))}");
+            }
+
+            if (Values("numStart", "1").Where(start => start != "1").ToList() is { Count: > 0 } starts)
+            {
+                odd.Add($"start at {string.Join(" or ", starts)}");
+            }
+
+            if (Values("numRestart", "continuous").Where(restart => restart != "continuous").ToList() is { Count: > 0 } restarts)
+            {
+                odd.Add($"restart {string.Join(" or ", restarts.Select(restart => restart == "eachPage" ? "on each page" : "in each section"))}");
+            }
+
+            if (odd.Count > 0)
+            {
+                kinds.Add($"{kind}s {string.Join(", ", odd)}");
+            }
+        }
+
+        return kinds.Count == 0 ? null
+            : $"Word shows other numbers than the marks, which count from 1 through the whole text: {string.Join("; ", kinds)}. "
+                + "Keep this in mind when the user names a note by its number, and go by the place in the text if in doubt.";
+    }
+
+    private static string Shown(string format) => format switch
+    {
+        "lowerRoman" => "i, ii, iii",
+        "upperRoman" => "I, II, III",
+        "lowerLetter" => "a, b, c",
+        "upperLetter" => "A, B, C",
+        "chicago" => "*, †, ‡",
+        _ => $"'{format}'",
+    };
 
     private static string Describe(WordComment comment, bool withBlock) =>
         $"{comment.Id} by {comment.Author}{(comment.Date.Length > 0 ? $", {comment.Date}" : "")}"
@@ -214,7 +285,9 @@ internal sealed class WordView
                 text = $"[{block.Number}] ({StyleName(block.Node)}{ListInfo(block.Node)}) {(level is { } depth ? new string('#', depth) + " " : "")}{content}";
             }
 
-            text = string.Join('\n', [text, .. Data(block.Node), .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
+            // Der Text der Fuß- und Endnoten steht unter dem Block, in der Schreibweise, in der das Modell auch neue anlegt.
+            var notes = Notes.Of(_parts, block.Node).Select(note => $"    [^{note.Mark}]: {note.Text}");
+            text = string.Join('\n', [text, .. notes, .. Data(block.Node), .. comments[block.Number].Select(comment => $"    ⟦comment {Describe(comment, withBlock: false)}⟧")]);
             if (block.Control is not null && block.Control != control)
             {
                 text = $"(content control {block.Control})\n{text}";
@@ -248,5 +321,5 @@ internal sealed class WordView
     private string ListInfo(XElement paragraph) =>
         _parts.ListOf(paragraph) is var (isOrdered, level) ? $", {(isOrdered ? "numbered" : "bullet")} level {level + 1}" : "";
 
-    private string Text(XElement paragraph, string part) => new ParagraphReader(_file.Package, part).Read(paragraph);
+    private string Text(XElement paragraph, string part) => new ParagraphReader(_file.Package, part, _parts.NoteMarks).Read(paragraph);
 }

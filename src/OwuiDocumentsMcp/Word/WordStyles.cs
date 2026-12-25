@@ -36,20 +36,29 @@ internal sealed partial class WordStyles
     {
         foreach (var node in root?.Elements(Ns.W + "style") ?? [])
         {
-            if (node.Get(Ns.W + "styleId") is { } id)
-            {
-                var kind = node.Get(Ns.W + "type") switch
-                {
-                    "paragraph" or null => StyleKind.Paragraph,
-                    "character" => StyleKind.Character,
-                    "table" => StyleKind.Table,
-                    _ => StyleKind.Other,
-                };
-                var name = node.Element(Ns.W + "name")?.Get(Ns.W + "val") ?? id;
-                name = ShownNames.GetValueOrDefault(name) ?? HeadingName().Replace(name, "Heading $1");
-                _byId.TryAdd(id, new WordStyle(id, name, kind, node.Element(Ns.W + "basedOn")?.Get(Ns.W + "val"), node));
-            }
+            Add(node);
         }
+    }
+
+    /// <summary>Nimmt eine Formatvorlage auf, die in styles.xml steht oder gerade dort angelegt wurde.</summary>
+    public WordStyle? Add(XElement node)
+    {
+        if (node.Get(Ns.W + "styleId") is not { } id)
+        {
+            return null;
+        }
+
+        var kind = node.Get(Ns.W + "type") switch
+        {
+            "paragraph" or null => StyleKind.Paragraph,
+            "character" => StyleKind.Character,
+            "table" => StyleKind.Table,
+            _ => StyleKind.Other,
+        };
+        var name = node.Element(Ns.W + "name")?.Get(Ns.W + "val") ?? id;
+        name = ShownNames.GetValueOrDefault(name) ?? HeadingName().Replace(name, "Heading $1");
+        _byId.TryAdd(id, new WordStyle(id, name, kind, node.Element(Ns.W + "basedOn")?.Get(Ns.W + "val"), node));
+        return _byId[id];
     }
 
     public IReadOnlyCollection<WordStyle> All => _byId.Values;

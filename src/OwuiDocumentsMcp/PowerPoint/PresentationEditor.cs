@@ -56,6 +56,12 @@ internal sealed partial class PresentationEditor
 
     internal string Language => _language;
 
+    /// <summary>Ein Bild, das der Aufruf über seine Datei-ID nennt.</summary>
+    internal byte[] Image(string id) => _images[id];
+
+    /// <summary>Ob im Text ein Schaubild als Codeblock steht. Dafür gibt es ein eigenes Argument.</summary>
+    internal static bool HasDiagramBlock(string text) => DiagramBlock().IsMatch(text);
+
     public int SlideCount => _deck.Slides.Count;
 
     public bool HasPlaceholders => _deck.Tokens().Count > 0;
@@ -231,7 +237,7 @@ internal sealed partial class PresentationEditor
                 + "Split it into several slides.");
         }
 
-        if (DiagramBlock().IsMatch(input.Content + "\n" + input.ContentRight))
+        if (HasDiagramBlock(input.Content + "\n" + input.ContentRight))
         {
             throw new DocumentException($"Slide {number}: pass the Mermaid or SVG code in `diagram`, not in content.");
         }
@@ -278,8 +284,21 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Eine Folie, an der sich etwas ändert.</summary>
-    internal sealed record SlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders)
+    /// <param name="Number">Ihre Nummer in der neuen Datei.</param>
+    /// <param name="Part">Der Teil der Folie.</param>
+    /// <param name="Layout">Ihr Layout.</param>
+    /// <param name="Tree">Ihre Formen.</param>
+    /// <param name="Placeholders">Ihre Platzhalter.</param>
+    /// <param name="Template">Ihre Nummer in der Vorlage, wenn es sie dort schon gab.</param>
+    internal sealed record SlideState(int Number, string Part, Layout Layout, XElement Tree, List<Shape> Placeholders, int? Template = null)
     {
+        /// <summary>Wie Meldungen die Folie nennen: mit der Nummer in der neuen Datei und, wenn sie abweicht, auch mit der aus der Vorlage.</summary>
+        public string Label => LabelOf(Number, Template);
+
+        /// <summary>Löscht, verschiebt oder ergänzt derselbe Aufruf Folien, hat eine Folie danach eine andere Nummer. Das Modell kennt nur die alte.</summary>
+        public static string LabelOf(int number, int? template) =>
+            template is { } old && old != number ? $"Slide {number} (slide {old} of the template)" : $"Slide {number}";
+
         /// <summary>Platzhalter mit Inhalt. Die übrigen verschwinden am Ende.</summary>
         public HashSet<Shape> Filled { get; } = [];
 
@@ -379,7 +398,7 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Platzhalter für den eigentlichen Inhalt, von links nach rechts. Kleine sind Beschriftungen.</summary>
-    private List<Shape> Slots(IEnumerable<Shape> placeholders, Layout layout)
+    internal List<Shape> Slots(IEnumerable<Shape> placeholders, Layout layout)
     {
         var found = placeholders
             .Where(shape => !shape.IsTitle && !shape.IsFurniture && shape.Type != "subTitle" && shape.Placeholder!.Get("orient") != "vert")
@@ -400,7 +419,7 @@ internal sealed partial class PresentationEditor
             var shape = slide.Placeholders.Find(shape => shape.Index.ToString(CultureInfo.InvariantCulture) == wanted)
                 ?? slide.Placeholders.Find(shape => shape.Name.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 ?? throw new DocumentException(
-                    $"Slide {slide.Number}: layout '{slide.Layout.Name}' has no placeholder '{key}'. It has: "
+                    $"{slide.Label}: layout '{slide.Layout.Name}' has no placeholder '{key}'. It has: "
                     + string.Join(", ", slide.Placeholders.Select(shape => $"{shape.Index} (\"{shape.Name}\")")));
             Write(slide, shape, SlideLine.Split(text));
         }
@@ -420,7 +439,7 @@ internal sealed partial class PresentationEditor
         }
         else
         {
-            Warnings.Add($"Slide {slide.Number}: layout \"{slide.Layout.Name}\" has no free title placeholder, so the title is missing.");
+            Warnings.Add($"{slide.Label}: layout \"{slide.Layout.Name}\" has no free title placeholder, so the title is missing.");
         }
     }
 
@@ -440,7 +459,7 @@ internal sealed partial class PresentationEditor
 
         if (target is null)
         {
-            Warnings.Add($"Slide {slide.Number}: the layout has no place for the subtitle.");
+            Warnings.Add($"{slide.Label}: the layout has no place for the subtitle.");
             return;
         }
 
@@ -500,11 +519,15 @@ internal sealed partial class PresentationEditor
     internal void Runs(SlideState slide, XElement paragraph, string text, int? size = null) =>
         new DrawingText(Package, slide.Part, _language).Runs(paragraph, text, size);
 
-    internal void Write(SlideState slide, Shape shape, List<SlideLine> lines)
+    /// <param name="slide">Die Folie.</param>
+    /// <param name="shape">Platzhalter oder Textfeld.</param>
+    /// <param name="lines">Der neue Text.</param>
+    /// <param name="fits">Ob zu langer Text gleich verkleinert wird. Ohne das ruft der Aufrufer <see cref="Fit"/> selbst, sobald Größe und Schrift feststehen.</param>
+    internal void Write(SlideState slide, Shape shape, List<SlideLine> lines, bool fits = true)
     {
         if (shape.Text is not { } body)
         {
-            throw new DocumentException($"Slide {slide.Number}: the placeholder '{shape.Name}' takes no text.");
+            throw new DocumentException($"{slide.Label}: the placeholder '{shape.Name}' takes no text.");
         }
 
         var isBox = shape.Placeholder is null;
@@ -541,7 +564,7 @@ internal sealed partial class PresentationEditor
         }
 
         slide.Filled.Add(shape);
-        if (shape.Type is "obj" or "body" or null)
+        if (fits && (shape.Type is "obj" or "body" or null))
         {
             Fit(slide, shape, body, lines);
         }
@@ -599,7 +622,7 @@ internal sealed partial class PresentationEditor
         var scale = Math.Sqrt(height / needed);
         if (scale < 0.6)
         {
-            Warnings.Add($"Slide {slide.Number}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
+            Warnings.Add($"{slide.Label}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
         }
 
         properties.Elements().Where(node => node.Name.LocalName is "noAutofit" or "normAutofit").Remove();
@@ -607,10 +630,16 @@ internal sealed partial class PresentationEditor
     }
 
     /// <summary>Geschätzte Höhe des Textes in Punkt.</summary>
-    internal double HeightOf(SlideState slide, Shape shape, List<SlideLine> lines)
+    internal double HeightOf(SlideState slide, Shape shape, List<SlideLine> lines) =>
+        HeightOf(lines, FontSize(slide, shape), _deck.Position(shape, slide.Layout).Width);
+
+    /// <summary>Geschätzte Höhe eines Textes in Punkt.</summary>
+    /// <param name="lines">Der Text.</param>
+    /// <param name="size">Schriftgröße in Punkt.</param>
+    /// <param name="frame">Breite des Feldes in EMU.</param>
+    internal static double HeightOf(List<SlideLine> lines, double size, long frame)
     {
-        var size = FontSize(slide, shape);
-        var width = Math.Max((_deck.Position(shape, slide.Layout).Width / (double)EmuPerPoint) - 20, 50);
+        var width = Math.Max((frame / (double)EmuPerPoint) - 20, 50);
         var rows = lines.Sum(line => Math.Ceiling(Math.Max(line.Text.Length, 1) * size * 0.5 / Math.Max(width - (line.Level * 25), 50)));
         return ((rows + lines.Count(line => line.StartsGroup)) * size * 1.2) + (lines.Count * size * 0.25);
     }
@@ -631,7 +660,7 @@ internal sealed partial class PresentationEditor
         return size > 0 ? size / 100.0 : 18;
     }
 
-    private static Shape TextBox(SlideState slide, Box box)
+    internal static Shape TextBox(SlideState slide, Box box)
     {
         var id = slide.NextId();
         var node = new XElement(
@@ -675,19 +704,23 @@ internal sealed partial class PresentationEditor
             new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", content.Name.NamespaceName == A.NamespaceName ? A.NamespaceName.Replace("/main", "/table", StringComparison.Ordinal) : content.Name.NamespaceName), content))));
     }
 
-    private void AddTable(SlideState slide, Box box, List<List<object?>> rows)
+    /// <param name="slide">Die Folie.</param>
+    /// <param name="box">Der Rahmen der Tabelle.</param>
+    /// <param name="rows">Die Zeilen, die erste ist die Kopfzeile.</param>
+    /// <param name="judgesSize">Ob eine Tabelle, die für ihren Rahmen zu viele Zeilen hat, eine Warnung auslöst. Auf einer vorhandenen Folie misst der Aufrufer selbst nach.</param>
+    internal void AddTable(SlideState slide, Box box, List<List<object?>> rows, bool judgesSize = true)
     {
         var columns = rows.Max(row => row.Count);
         if (columns == 0)
         {
-            throw new DocumentException($"Slide {slide.Number}: the table has no cells.");
+            throw new DocumentException($"{slide.Label}: the table has no cells.");
         }
 
-        var size = rows.Count <= 9 ? 14 : rows.Count <= 13 ? 12 : 10;
+        var size = TableFontSize(rows.Count);
         var rowHeight = Math.Min(box.Height / rows.Count, 411_480);
-        if (rows.Count * size * 1.9 * EmuPerPoint > box.Height || columns > 10)
+        if (judgesSize && (TableHeight(rows.Count, size) > box.Height || columns > 10))
         {
-            Warnings.Add($"Slide {slide.Number}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
+            Warnings.Add($"{slide.Label}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
         }
 
         var texts = rows.Select(row => Enumerable.Range(0, columns).Select(column => Placeholders.AsText(row.ElementAtOrDefault(column))).ToList()).ToList();
@@ -713,18 +746,32 @@ internal sealed partial class PresentationEditor
         AddFrame(slide, box with { Width = widths.Sum(), Height = rowHeight * rows.Count }, "Table", table);
     }
 
+    /// <summary>Je mehr Zeilen, desto kleiner die Schrift einer neuen Tabelle, in Punkt.</summary>
+    internal static int TableFontSize(int rows) => rows <= 9 ? 14 : rows <= 13 ? 12 : 10;
+
+    /// <summary>So hoch wird eine Tabelle mindestens, wenn jede Zelle eine Zeile Text enthält.</summary>
+    internal static long TableHeight(int rows, double fontSize) => (long)(rows * fontSize * 1.9 * EmuPerPoint);
+
     private static bool IsNumber(object? value) => value is not bool && (value is IFormattable || NumberText().IsMatch(value?.ToString() ?? ""));
 
-    private void AddChart(SlideState slide, Box box, SlideChart input)
+    internal void AddChart(SlideState slide, Box box, SlideChart input)
     {
-        if (input.Categories.Count == 0 || input.Series.Count == 0)
+        if (input.Categories.Count == 0)
         {
-            throw new DocumentException($"Slide {slide.Number}: a chart needs categories and at least one series.");
+            throw new DocumentException($"{slide.Label}: the chart has no categories. Pass the labels in chart.categories, such as [\"Q1\", \"Q2\"], and one value for each in chart.series.");
+        }
+
+        if (input.Series.Count == 0)
+        {
+            // Kleine Modelle schicken hier öfter ein leeres Objekt. Das Beispiel zeigt die Form mit so vielen Werten, wie es Kategorien gibt.
+            var values = string.Join(", ", Enumerable.Range(1, Math.Min(input.Categories.Count, 4))) + (input.Categories.Count > 4 ? ", …" : "");
+            throw new DocumentException($"{slide.Label}: the chart has no values, chart.series is empty. Pass one list of numbers for each series under its name, "
+                + $"with one number per category: {{\"Name of the series\": [{values}]}}.");
         }
 
         foreach (var (name, values) in input.Series.Where(entry => entry.Value.Count != input.Categories.Count))
         {
-            throw new DocumentException($"Slide {slide.Number}: series '{name}' has {values.Count} values for {input.Categories.Count} categories.");
+            throw new DocumentException($"{slide.Label}: series '{name}' has {values.Count} values for {input.Categories.Count} categories.");
         }
 
         // PowerPoint öffnet diese Arbeitsmappe über "Daten bearbeiten".
@@ -770,7 +817,7 @@ internal sealed partial class PresentationEditor
             Ns.C + "chart", new XAttribute(XNamespace.Xmlns + "c", Ns.C), new XAttribute(Ns.R + "id", Package.Relate(slide.Part, "chart", chartPart))));
     }
 
-    private void AddImage(SlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
+    internal void AddImage(SlideState slide, Box box, byte[] data, string description, double maxScale = double.MaxValue)
     {
         var info = ImageInfo.Read(data);
         var scale = Math.Min(maxScale, Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu));

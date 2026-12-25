@@ -61,5 +61,5 @@ internal sealed class TableReader(WordParts parts)
         return string.Join("<br>", texts.Where(text => !string.IsNullOrWhiteSpace(text)));
     }
 
-    private string Text(XElement paragraph) => new ParagraphReader(parts.Package, parts.Main).Read(paragraph);
+    private string Text(XElement paragraph) => new ParagraphReader(parts.Package, parts.Main, parts.NoteMarks).Read(paragraph);
 }

@@ -19,6 +19,41 @@ internal sealed class ShapeChangeInput : ShapeEditInput
     public required int Slide { get; init; }
 }
 
+internal sealed class ShapeAddInput
+{
+    [Description("Number of the slide in the template file")]
+    public required int Slide { get; init; }
+
+    [Description("Text of a new text box, same format as `content` of a slide")]
+    public string? Text { get; init; }
+
+    [Description("Rows of a new table, the first row is the header")]
+    public List<List<object?>>? Table { get; init; }
+
+    public SlideChart? Chart { get; init; }
+
+    [Description("File id of an uploaded or generated image")]
+    public string? Image { get; init; }
+
+    [Description("Mermaid or SVG code, drawn as a picture")]
+    public string? Diagram { get; init; }
+
+    [Description("Distance from the left edge in cm. Without left and top it goes into an empty placeholder or the largest free area of the slide, a text right below the table, chart or picture of the entry before it")]
+    public double? Left { get; init; }
+
+    [Description("In cm")]
+    public double? Top { get; init; }
+
+    [Description("In cm. Left out, it follows from the free space, the text or the picture")]
+    public double? Width { get; init; }
+
+    [Description("In cm")]
+    public double? Height { get; init; }
+
+    [Description("In points, for `text` and `table`")]
+    public double? FontSize { get; init; }
+}
+
 internal sealed class SlideCopyInput
 {
     [Description("Number of the slide to copy, in the template file")]

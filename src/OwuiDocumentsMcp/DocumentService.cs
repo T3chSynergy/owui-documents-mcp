@@ -258,7 +258,7 @@ internal static class DocumentService
         var comments = input.Comments ?? [];
         var changesBlocks = input.Insert is { Count: > 0 } || input.ReplaceBlocks is { Count: > 0 } || input.MoveBlocks is { Count: > 0 }
             || input.ChangeTables is { Count: > 0 } || input.Format is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteBlocks);
-        var changesText = changesBlocks || input.Replace is { Count: > 0 } || input.ReplaceImages is { Count: > 0 };
+        var changesText = changesBlocks || input.Replace is { Count: > 0 } || input.ReplaceImages is { Count: > 0 } || input.ChangeFootnotes is { Count: > 0 };
         var changesGraphics = input.ChangeCharts is { Count: > 0 } || input.ChangeSmartart is { Count: > 0 };
         var reviews = !string.IsNullOrWhiteSpace(input.AcceptChanges) || !string.IsNullOrWhiteSpace(input.RejectChanges);
         if (!hasContent && !changesText && !changesGraphics && !reviews && comments.Count == 0 && input.Values is not { Count: > 0 })
@@ -347,6 +347,13 @@ internal static class DocumentService
         }
 
         ChangeGraphics(input, editor, notes);
+        // Vor den Blöcken: Wandert der Verweis einer Note an eine andere Stelle, nimmt er ihren neuen Text mit.
+        var sameNotes = (input.ChangeFootnotes ?? []).Where(entry => !editor.Notes.Change(Notes.Tidy(entry.Key), entry.Value, "change_footnotes")).Select(entry => Notes.Tidy(entry.Key)).ToList();
+        if (sameNotes.Count > 0)
+        {
+            editor.Warnings.Add($"change_footnotes: note {string.Join(", ", sameNotes)} already has this text, so nothing was changed there.");
+        }
+
         blocks.Apply();
         if (hasContent && !marker)
         {
@@ -369,6 +376,12 @@ internal static class DocumentService
         review.Apply();
         review.Report(notes, editor.Warnings);
         editor.Removal.CleanUp(review.HasRemovedText);
+        editor.Notes.CleanUp();
+        if (editor.Parts.NoteMarks.Moved(editor.Parts.Body) is { } moved)
+        {
+            notes.Add(moved);
+        }
+
         if (source is not null && (hasContent || changesBlocks || review.HasResolved) && editor.RefreshFields())
         {
             notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");
@@ -476,12 +489,12 @@ internal static class DocumentService
     {
         var slides = input.Slides ?? [];
         var copies = input.CopySlides ?? [];
-        var changesSlides = copies.Count > 0 || input.ChangeShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 } || !string.IsNullOrWhiteSpace(input.DeleteSlides)
-            || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null);
+        var changesSlides = copies.Count > 0 || input.ChangeShapes is { Count: > 0 } || input.AddShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 }
+            || !string.IsNullOrWhiteSpace(input.DeleteSlides) || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null);
         var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
         if (slides.Count == 0 && !fills && !changesSlides)
         {
-            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
+            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
         }
 
         ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
@@ -521,8 +534,11 @@ internal static class DocumentService
             editor.SlideCount, input.DeleteSlides, input.SlideOrder, [.. slides.Select(slide => slide.AfterSlide), .. copies.Select(copy => copy.AfterSlide ?? copy.Slide)], slides.Count);
         var arrangement = editor.Arrangement();
         var copied = new List<XElement>();
+        var addedShapes = new List<string>();
         if (source is not null)
         {
+            using var painter = new SlidePainter(editor.Deck);
+            var overflow = new OverflowCheck(painter, editor.Deck, [.. (input.ChangeShapes ?? []).Select(change => change.Slide), .. (input.AddShapes ?? []).Select(shape => shape.Slide)]);
             editor.Fill(values);
             replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
             var shapes = new ShapeChanges(editor);
@@ -539,12 +555,40 @@ internal static class DocumentService
 
             foreach (var (index, change) in (input.ChangeShapes ?? []).Index())
             {
-                shapes.Apply(change, $"change_shapes[{index}]");
+                shapes.Apply(change, $"change_shapes[{index}]", places.FindIndex(found => found.Old == change.Slide) + 1);
             }
 
             foreach (var (name, value) in input.ReplaceImages ?? [])
             {
                 new SlidePictures(editor).Replace(name, Picture(value, images, options.Language));
+            }
+
+            // Zuletzt, damit der freie Platz so gesucht wird, wie die Folie nach den übrigen Änderungen aussieht.
+            var additions = new ShapeAdditions(editor, painter);
+            var newShapes = input.AddShapes ?? [];
+            foreach (var (index, shape) in newShapes.Index())
+            {
+                var number = places.FindIndex(found => found.Old == shape.Slide) + 1;
+                if (shape.Slide >= 1 && shape.Slide <= parts.Count && number == 0)
+                {
+                    throw new DocumentException($"add_shapes[{index}].slide: this call deletes slide {shape.Slide}. All slide numbers mean the template file as it is now.");
+                }
+
+                // Was derselbe Aufruf danach noch ohne Stelle auf diese Folie setzt, braucht auch Platz.
+                var later = newShapes.Skip(index + 1).Where(other => other.Slide == shape.Slide && (other.Left is null || other.Top is null)).ToList();
+                addedShapes.Add(additions.Apply(shape, $"add_shapes[{index}]", number, later));
+            }
+
+            // Was view_slides zu den geänderten Folien sagen würde, steht gleich in der Antwort. Ein Modell ohne Augen erführe es sonst nie.
+            foreach (var (slide, hint) in overflow.New())
+            {
+                var subject = hint.Split(" needs ")[0];
+                if (places.FindIndex(found => found.Old == slide) + 1 is var number and > 0
+                    && PresentationEditor.SlideState.LabelOf(number, slide) is var label
+                    && !editor.Warnings.Exists(warning => warning.StartsWith($"{label}: {subject} ", StringComparison.Ordinal)))
+                {
+                    editor.Warnings.Add($"{label}: {hint}. Shorten the text, pass a smaller font_size or give the shape more room.");
+                }
             }
         }
 
@@ -552,6 +596,7 @@ internal static class DocumentService
         arrangement.Apply(places, [.. added, .. copied]);
         var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));
         ReportFilling(result, values, replaced);
+        result.Note("added_shapes", addedShapes);
         result.Note("notes", notes);
         result.Note("warnings", editor.Warnings.Distinct());
         return result;

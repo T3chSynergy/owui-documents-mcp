@@ -24,6 +24,9 @@ internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
     /// <summary>Bilder in Formaten, die sich hier nicht zeichnen lassen, z. B. EMF.</summary>
     public SortedSet<string> Unreadable { get; } = [];
 
+    /// <summary>Zum Messen einer Folie braucht es die Bilder nicht. Sie zu laden kostet die meiste Zeit.</summary>
+    public bool SkipsPictures { get; init; }
+
     public void Dispose()
     {
         foreach (var image in _images.Values)
@@ -232,7 +235,7 @@ internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
     public void Picture(XElement fill, SKRect area, Theme theme, string part, SKColor? own = null)
     {
         var blip = fill.Element(Ns.A + "blip");
-        if (package.Relation(part, blip?.Get(Ns.R + "embed")) is not { IsExternal: false } relation || !package.Contains(relation.Target))
+        if (SkipsPictures || package.Relation(part, blip?.Get(Ns.R + "embed")) is not { IsExternal: false } relation || !package.Contains(relation.Target))
         {
             return;
         }

@@ -17,25 +17,29 @@ internal sealed class ShapeChanges(PresentationEditor editor)
 
     private Package Package => _deck.Package;
 
-    public void Apply(ShapeChangeInput change, string place)
+    /// <param name="change">Was sich an der Form ändert.</param>
+    /// <param name="place">Die Stelle im Aufruf.</param>
+    /// <param name="number">Die Nummer der Folie in der neuen Datei, für Hinweise. 0, wenn derselbe Aufruf die Folie löscht.</param>
+    public void Apply(ShapeChangeInput change, string place, int number)
     {
         if (change.Slide < 1 || change.Slide > _slides.Count)
         {
             throw new DocumentException($"{place}.slide: {change.Slide} is out of range. There are {_slides.Count} slides.");
         }
 
-        Apply(change, _slides[change.Slide - 1], change.Slide, place);
+        Apply(change, _slides[change.Slide - 1], number > 0 ? number : change.Slide, place, change.Slide);
     }
 
     /// <param name="change">Was sich an der Form ändert.</param>
     /// <param name="part">Der Teil der Folie.</param>
     /// <param name="number">Ihre Nummer in der neuen Datei, für Hinweise.</param>
     /// <param name="place">Die Stelle im Aufruf.</param>
-    public void Apply(ShapeEditInput change, string part, int number, string place)
+    /// <param name="template">Ihre Nummer in der Vorlage. Eine Kopie hat dort keine.</param>
+    public void Apply(ShapeEditInput change, string part, int number, string place, int? template = null)
     {
         var layout = _deck.LayoutOf(part) ?? _deck.Layouts.FirstOrDefault() ?? throw new DocumentException("The template has no slide layouts.");
         var tree = Presentation.Tree(Package.Tree(part)) ?? throw new DocumentException($"{place}: the slide has no shapes.");
-        var slide = new PresentationEditor.SlideState(number, part, layout, tree, []);
+        var slide = new PresentationEditor.SlideState(number, part, layout, tree, [], template);
         var shape = Find(tree, change.Shape, $"{place}.shape");
         var (moves, writes) = (change.Left is not null || change.Top is not null || change.Width is not null || change.Height is not null, change.Text is not null);
         if (change.Delete == true)
@@ -63,7 +67,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         {
             if (art.Write(change.Text!, editor.Language, $"{place}.text"))
             {
-                editor.Warnings.Add($"Slide {number}: \"{shape.Name}\" has other boxes now. PowerPoint arranges them when it opens the file. view_slides and other previews cannot show this SmartArt until the file was saved in PowerPoint. Tell the user.");
+                editor.Warnings.Add($"{slide.Label}: \"{shape.Name}\" has other boxes now. PowerPoint arranges them when it opens the file. view_slides and other previews cannot show this SmartArt until the file was saved in PowerPoint. Tell the user.");
             }
         }
         else if (writes)
@@ -117,7 +121,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         Place(shape, box);
         if (shape.Node.Parent == slide.Tree && box.Top + box.Height > _deck.Height)
         {
-            editor.Warnings.Add($"Slide {slide.Number}: the table \"{shape.Name}\" now needs {Box.Cm(box.Height)} cm and runs over the bottom of the slide. Make it smaller with height and font_size, or split it.");
+            editor.Warnings.Add($"{slide.Label}: the table \"{shape.Name}\" now needs {Box.Cm(box.Height)} cm and runs over the bottom of the slide. Make it smaller with height and font_size, or split it.");
         }
     }
 
@@ -194,7 +198,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         if (shape.Node.Parent == slide.Tree && (box.Left < -EmuPerCm / 10 || box.Top < -EmuPerCm / 10
             || box.Left + box.Width > _deck.Width + (EmuPerCm / 10) || box.Top + box.Height > _deck.Height + (EmuPerCm / 10)))
         {
-            editor.Warnings.Add($"Slide {slide.Number}: \"{shape.Name}\" reaches beyond the slide of {Box.Cm(_deck.Width)} × {Box.Cm(_deck.Height)} cm.");
+            editor.Warnings.Add($"{slide.Label}: \"{shape.Name}\" reaches beyond the slide of {Box.Cm(_deck.Width)} × {Box.Cm(_deck.Height)} cm.");
         }
     }
 
@@ -279,7 +283,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
 
             if (line.Parent != shape.Node.Parent || line.Element(P + "spPr")?.Element(A + "xfrm") is not { } transform || Box.Of(transform) is not { } box)
             {
-                editor.Warnings.Add($"Slide {slide.Number}: the line \"{new Shape(line).Name}\" is connected to \"{shape.Name}\" and did not move along.");
+                editor.Warnings.Add($"{slide.Label}: the line \"{new Shape(line).Name}\" is connected to \"{shape.Name}\" and did not move along.");
                 continue;
             }
 
@@ -317,7 +321,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
 
     // Schrift
 
-    private static void Resize(Shape shape, double size, string place)
+    internal static void Resize(Shape shape, double size, string place)
     {
         if (double.IsNaN(size) || size < 1 || size > 400)
         {

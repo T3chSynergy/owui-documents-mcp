@@ -169,7 +169,7 @@ internal sealed class ShapeText(PresentationEditor editor, PresentationEditor.Sl
             fit.Set("fontScale", after == before ? fit.Get("fontScale") : scale > 97_000 ? null : Math.Max((long)scale, 25_000) / 1000 * 1000);
             if (scale < 50_000 && after > before)
             {
-                editor.Warnings.Add($"Slide {slide.Number}: the text of \"{shape.Name}\" is too long for its box. Shorten or split it.");
+                editor.Warnings.Add($"{slide.Label}: the text of \"{shape.Name}\" is too long for its box. Shorten or split it.");
             }
         }
         else if (!shape.IsTitle && after > before)

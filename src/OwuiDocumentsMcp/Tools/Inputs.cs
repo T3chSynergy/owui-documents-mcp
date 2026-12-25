@@ -74,7 +74,8 @@ internal sealed class CreateDocxInput
     public required string Filename { get; init; }
 
     [Description("The text as Markdown: headings, lists, tables, **bold**, links, quotes, code, images as ![description](file id). "
-        + "```mermaid and ```svg blocks become pictures. [[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. One '# ' at the start is the document title")]
+        + "```mermaid and ```svg blocks become pictures. [[TOC]] inserts a table of contents, [[PAGEBREAK]] a new page. "
+        + "A footnote is [^1] in the text plus a line '[^1]: its text'. One '# ' at the start is the document title")]
     public string? Content { get; init; }
 
     [Description("New text in the middle of the template file. Everything else in it stays as it is")]
@@ -102,6 +103,9 @@ internal sealed class CreateDocxInput
 
     [Description("Change cells, add or delete rows of existing tables")]
     public List<TableChangeInput>? ChangeTables { get; init; }
+
+    [Description("New text for existing footnotes and endnotes: their mark from read_docx, '2' for [^2] or 'e3' for [^e3], and the text. The marks count as Word does, by the place in the text. Unchanged words keep their look")]
+    public Dictionary<string, string>? ChangeFootnotes { get; init; }
 
     [Description("Change the look of existing text")]
     public List<FormatInput>? Format { get; init; }
@@ -152,7 +156,8 @@ internal sealed class ReplaceBlocksInput
     [SelectionText]
     public required string Blocks { get; init; }
 
-    [Description("The complete new version as Markdown like `content`. Keep [image: …], [^1] and {REF …} from read_docx to keep these images, notes and fields")]
+    [Description("The complete new version as Markdown like `content`. Keep [image: …], [^1] and {REF …} from read_docx to keep these images, notes and fields. "
+        + "A line '[^1]: text' below changes the text of that note, a new mark with such a line adds a footnote")]
     public required string Content { get; init; }
 }
 
@@ -224,6 +229,9 @@ internal sealed class CreatePptxInput
 
     [Description("Change the position, size, text, font size, chart data or table cells of existing shapes, or delete them")]
     public List<ShapeChangeInput>? ChangeShapes { get; init; }
+
+    [Description("New elements on existing slides. Each entry adds one text box, table, chart, image or diagram")]
+    public List<ShapeAddInput>? AddShapes { get; init; }
 
     [Description("Duplicate existing slides with everything on them")]
     public List<SlideCopyInput>? CopySlides { get; init; }

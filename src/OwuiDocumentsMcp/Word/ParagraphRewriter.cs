@@ -12,14 +12,16 @@ internal sealed record Keepsake(string Shown, IReadOnlyList<XElement> Nodes);
 /// </summary>
 /// <param name="editor">Das Dokument.</param>
 /// <param name="keepsakes">Feste Stücke, auf die der neue Text mit <see cref="ParagraphText.FirstMark"/> verweist.</param>
-internal sealed class ParagraphRewriter(WordEditor editor, IReadOnlyList<Keepsake> keepsakes)
+/// <param name="part">Teil des Pakets, in dem der Absatz steht. Ohne Angabe der Textkörper.</param>
+internal sealed class ParagraphRewriter(WordEditor editor, IReadOnlyList<Keepsake> keepsakes, string? part = null)
 {
     private static readonly XNamespace W = Ns.W;
 
     private readonly WordParts _parts = editor.Parts;
+    private readonly string _part = part ?? editor.Parts.Main;
     private readonly List<string> _shown = [.. keepsakes.Select(keepsake => keepsake.Shown)];
 
-    public ParagraphText Read(XElement paragraph, bool isNew) => new(_parts.Package, _parts.Main, paragraph, isNew ? _shown : null);
+    public ParagraphText Read(XElement paragraph, bool isNew) => new(_parts.Package, _part, paragraph, _parts.NoteMarks, isNew ? _shown : null);
 
     /// <summary>Wie oft jedes Wort in einem Absatz oder einer Tabelle vorkommt.</summary>
     public Dictionary<string, int> Words(XElement block, bool isNew) =>
@@ -161,6 +163,12 @@ internal sealed class ParagraphRewriter(WordEditor editor, IReadOnlyList<Keepsak
             }
             else
             {
+                if (unit.Node.Name.LocalName is "footnoteReference" or "endnoteReference")
+                {
+                    // Die Nummer einer neuen Fußnote hat Schriftart und Größe des Textes, aber nicht die Farbe des Wortes davor.
+                    open.Element(W + "rPr")?.Elements().Where(node => node.Name.LocalName is not ("rStyle" or "rFonts" or "sz" or "szCs" or "lang" or "vertAlign")).Remove();
+                }
+
                 open.Add(new XElement(unit.Node));
             }
         }
@@ -354,12 +362,12 @@ internal sealed class ParagraphRewriter(WordEditor editor, IReadOnlyList<Keepsak
     }
 
     private string Target(XElement hyperlink) =>
-        _parts.Package.Relation(_parts.Main, hyperlink.Get(Ns.R + "id"))?.Target ?? $"#{hyperlink.Get(W + "anchor")}";
+        _parts.Package.Relation(_part, hyperlink.Get(Ns.R + "id"))?.Target ?? $"#{hyperlink.Get(W + "anchor")}";
 
     private XElement Link(string target) =>
         target.StartsWith('#')
             ? new XElement(W + "hyperlink", new XAttribute(W + "anchor", target[1..]))
-            : new XElement(W + "hyperlink", new XAttribute(Ns.R + "id", _parts.Package.RelateExternal(_parts.Main, "hyperlink", target)));
+            : new XElement(W + "hyperlink", new XAttribute(Ns.R + "id", _parts.Package.RelateExternal(_part, "hyperlink", target)));
 
     private void Delete(XElement node)
     {

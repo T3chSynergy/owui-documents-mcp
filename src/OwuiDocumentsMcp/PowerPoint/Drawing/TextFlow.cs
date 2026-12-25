@@ -98,6 +98,54 @@ internal sealed partial class TextFlow
     /// <param name="gap">Abstand der Spalten.</param>
     public void Draw(SKCanvas canvas, SKRect area, int columns = 1, float gap = 0)
     {
+        foreach (var (line, left, top, width) in Placed(area, columns, gap))
+        {
+            Draw(canvas, line, left, top, width);
+        }
+    }
+
+    /// <summary>
+    /// Die Fläche, die der Text bedeckt, wenn er ab der Oberkante der Fläche steht. Mit den Schriften auf dem Rechner der
+    /// Person kann er breiter laufen als hier: Der Zuschlag rechnet das ein.
+    /// </summary>
+    /// <param name="area">Bezug für die Ausrichtung.</param>
+    /// <param name="columns">Anzahl der Spalten.</param>
+    /// <param name="gap">Abstand der Spalten.</param>
+    /// <param name="extra">Zuschlag auf die Breite jeder Zeile als Anteil, z. B. 0,1.</param>
+    /// <param name="taller">So viel höher wird der Text, wenn Absätze mit dem Zuschlag eine Zeile mehr brauchen.</param>
+    public SKRect? Bounds(SKRect area, int columns, float gap, float extra, out float taller)
+    {
+        SKRect? all = null;
+        taller = 0;
+        var (length, count) = (0f, 0);
+        foreach (var (line, left, top, width) in Placed(area, columns, gap))
+        {
+            if (line.Parts.Count > 0)
+            {
+                // Mit Umbruch läuft eine Zeile nicht über den Rand, sie bricht dann früher um.
+                var wide = Math.Min(line.Width * (1 + extra), float.IsFinite(_width) ? Math.Max(width - line.Left, line.Width) : float.MaxValue);
+                var free = width - line.Left - wide;
+                var start = left + line.Left + (line.Align switch { "ctr" => free / 2, "r" => free, _ => 0 });
+                var end = line.Align == "just" && !line.IsLast ? Math.Max(left + width, start + wide) : start + wide;
+                var covered = new SKRect(line.Bullet is null ? start : Math.Min(start, left + line.BulletLeft), top, end, top + line.Height);
+                all = all is { } known ? SKRect.Union(known, covered) : covered;
+            }
+
+            (length, count) = (length + line.Width, count + 1);
+            if (line.IsLast)
+            {
+                var room = _width - line.Left;
+                taller += room > 1 ? Math.Max((float)Math.Ceiling(length * (1 + extra) / room) - count, 0) * line.Height : 0;
+                (length, count) = (0, 0);
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>Wo jede Zeile steht. Reicht die Höhe nicht, geht es in der nächsten Spalte weiter.</summary>
+    private IEnumerable<(Line Line, float Left, float Top, float Width)> Placed(SKRect area, int columns, float gap)
+    {
         var width = (area.Width - (gap * (columns - 1))) / columns;
         var (left, top, column) = (area.Left, area.Top, 1);
         foreach (var line in _lines)
@@ -109,7 +157,7 @@ internal sealed partial class TextFlow
             }
 
             top += line.Before;
-            Draw(canvas, line, left, top, width);
+            yield return (line, left, top, width);
             top += line.Height + line.After;
         }
     }

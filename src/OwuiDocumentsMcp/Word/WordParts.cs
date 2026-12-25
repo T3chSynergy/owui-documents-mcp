@@ -18,6 +18,7 @@ internal sealed class WordParts
         Main = package.MainPart()!;
         Body = package.Tree(Main).Element(Ns.W + "body") ?? throw new DocumentException("The Word document has no content.");
         Styles = new WordStyles(Part("styles"));
+        NoteMarks = new NoteMarks(Body);
     }
 
     public Package Package { get; }
@@ -28,6 +29,9 @@ internal sealed class WordParts
 
     public WordStyles Styles { get; }
 
+    /// <summary>Die Zeichen der Fuß- und Endnoten, wie die geladene Datei sie hat.</summary>
+    public NoteMarks NoteMarks { get; }
+
     private int? _marks;
     private XElement? _numbering;
 
@@ -35,7 +39,7 @@ internal sealed class WordParts
     public int NextMarkId()
     {
         // Manche Programme vergeben zufällige, sehr große Nummern. Dahinter wäre kein Platz mehr.
-        _marks ??= TextRoots().SelectMany(entry => entry.Root.Descendants()).Select(node => node.Int(Ns.W + "id")).Where(id => id < 1_000_000_000).Append(0).Max();
+        _marks ??= TextRoots().Concat(NoteRoots()).SelectMany(entry => entry.Root.Descendants()).Select(node => node.Int(Ns.W + "id")).Where(id => id < 1_000_000_000).Append(0).Max();
         _marks++;
         return _marks.Value;
     }
@@ -76,6 +80,10 @@ internal sealed class WordParts
     public IEnumerable<(string Part, XElement Root)> TextRoots() =>
         Package.Related(Main, "header").Concat(Package.Related(Main, "footer")).Distinct()
             .Select(part => (part, Package.Tree(part))).Prepend((Main, Body));
+
+    /// <summary>Die Teile mit den Fuß- und den Endnoten.</summary>
+    public IEnumerable<(string Part, XElement Root)> NoteRoots() =>
+        new[] { "footnotes", "endnotes" }.SelectMany(kind => Package.Related(Main, kind).Take(1)).Select(part => (part, Package.Tree(part)));
 
     /// <summary>Textknoten dieses Absatzes, ohne die von verankerten Textfeldern und ohne verschobenen Text am alten Ort.</summary>
     public static List<XElement> OwnTextNodes(XElement paragraph) =>
@@ -138,7 +146,7 @@ internal sealed class WordParts
     public (List<string> Tokens, List<string> Controls) Fillable()
     {
         var roots = TextRoots().Select(entry => entry.Root).ToList();
-        var tokens = roots.SelectMany(root => root.Descendants(Ns.W + "p")).SelectMany(p => Placeholders.Tokens(OwnTextNodes(p).TextOf()));
+        var tokens = roots.Concat(NoteRoots().Select(entry => entry.Root)).SelectMany(root => root.Descendants(Ns.W + "p")).SelectMany(p => Placeholders.Tokens(OwnTextNodes(p).TextOf()));
         var controls = roots.SelectMany(root => root.Descendants(Ns.W + "sdt"))
             .Where(control => control.Element(Ns.W + "sdtPr")?.Element(Ns.W + "docPartObj") is null)
             .Select(ControlName).OfType<string>();

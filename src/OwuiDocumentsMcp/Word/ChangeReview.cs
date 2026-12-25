@@ -101,8 +101,7 @@ internal sealed class ChangeReview(WordEditor editor)
     };
 
     /// <summary>Textkörper, Kopf- und Fußzeilen, Fuß- und Endnoten.</summary>
-    private IEnumerable<(string Part, XElement Root)> Places() => editor.Parts.TextRoots().Concat(
-        new[] { "footnotes", "endnotes" }.SelectMany(kind => editor.Parts.Package.Related(editor.Parts.Main, kind).Take(1)).Select(part => (part, editor.Parts.Package.Tree(part))));
+    private IEnumerable<(string Part, XElement Root)> Places() => editor.Parts.TextRoots().Concat(editor.Parts.NoteRoots());
 
     private List<XElement> Roots() => [.. Places().Select(place => place.Root)];
 

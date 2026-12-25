@@ -29,8 +29,14 @@ internal sealed partial class MarkdownRenderer(
         "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath", "rPrChange",
     ];
 
+    /// <summary>Ab diesem Zeichen steht im Text eines für jeden Verweis auf eine neue Fußnote, bis \uE7FF.</summary>
+    private const char FirstNote = '\uE400';
+    private const int MaxNotes = 1024;
+
     private readonly List<(int Level, string Text)> _headings = [];
     private readonly Stack<(bool IsOrdered, int Number)> _lists = new();
+    private readonly Dictionary<string, string> _noteTexts = [];
+    private readonly List<NewNote> _notes = [];
     private string _source = "";
     private int _shift;
     private bool _isFreshItem;
@@ -42,13 +48,21 @@ internal sealed partial class MarkdownRenderer(
     /// <summary>Merkmal an fetter oder kursiver Schrift, die nicht im Markdown steht, sondern eine fehlende Formatvorlage ersetzt.</summary>
     private sealed class OwnChoice;
 
+    /// <summary>Ein Verweis im Text auf eine Fußnote, die mit ihm entsteht.</summary>
+    private sealed class NewNote(string mark)
+    {
+        public string Mark => mark;
+
+        public bool IsUsed { get; set; }
+    }
+
     /// <summary>Nimmt Schrift zurück, die nur eine fehlende Formatvorlage ersetzen sollte.</summary>
     public static void DropOwnChoices(XElement block) =>
         block.Descendants().Where(node => node.Annotation<OwnChoice>() is not null).ToList().ForEach(node => node.Remove());
 
     public void Render(string markdown, bool wholeDocument)
     {
-        _source = Diagram.Unwrap(markdown.ReplaceLineEndings("\n"));
+        _source = TakeNotes(Diagram.Unwrap(markdown.ReplaceLineEndings("\n")));
         var document = MarkdownText.Parse(_source);
         var headings = document.Descendants<HeadingBlock>().ToList();
         HeadingBlock? title = null;
@@ -59,7 +73,7 @@ internal sealed partial class MarkdownRenderer(
             _shift = headings.Where(heading => heading != title).Select(heading => heading.Level).DefaultIfEmpty(1).Min() - 1;
         }
 
-        _headings.AddRange(headings.Where(heading => heading != title).Select(heading => (heading.Level - _shift, MarkdownText.Plain(heading.Inline))));
+        _headings.AddRange(headings.Where(heading => heading != title).Select(heading => (heading.Level - _shift, WithoutNotes(MarkdownText.Plain(heading.Inline)))));
         foreach (var block in document)
         {
             if (block == title)
@@ -71,13 +85,83 @@ internal sealed partial class MarkdownRenderer(
                 Block(block);
             }
         }
+
+        WarnAboutNotes();
     }
+
+    // Fußnoten
+
+    /// <summary>Ein Text ohne Stelle im Text ergibt keine Fußnote. Das Modell erfährt es, statt dass er stillschweigend fehlt.</summary>
+    private void WarnAboutNotes()
+    {
+        var unused = _noteTexts.Keys.Where(mark => !_notes.Exists(note => note.Mark == mark && note.IsUsed)).ToList();
+        if (unused.Count > 0)
+        {
+            editor.Warnings.Add($"The footnote text for {Marks(unused)} was left out, because the text has no {Marks(unused)} outside of code. Put [^{unused[0]}] behind the word the footnote belongs to.");
+        }
+    }
+
+    private static string Marks(List<string> marks) => string.Join(", ", marks.Take(10).Select(mark => $"[^{mark}]"));
+
+    /// <summary>
+    /// Fußnoten stehen da wie in Markdown: [^1] im Text und eine Zeile "[^1]: Text". Die Zeilen kommen heraus. An der Stelle
+    /// jedes Verweises steht danach ein Zeichen, aus dem beim Schreiben die Fußnote wird.
+    /// </summary>
+    private string TakeNotes(string source, bool isLine = false)
+    {
+        if (!source.Contains("[^", StringComparison.Ordinal))
+        {
+            return source;
+        }
+
+        var found = new List<(string Mark, string Text)>();
+        var rest = Notes.TakeLines(source, _ => true, found, leavesGap: !isLine);
+        var isPossible = editor.Notes.CanAdd(part, anchor);
+        foreach (var (mark, text) in found.Where(note => note.Text.Length > 0 && isPossible))
+        {
+            _noteTexts.TryAdd(mark, text);
+        }
+
+        var open = Notes.Reference().Matches(rest).Select(match => match.Groups[1].Value).Where(mark => !_noteTexts.ContainsKey(mark) && Notes.IsPlain(mark)).Distinct().ToList();
+        if (found.Count > 0 && !isPossible)
+        {
+            editor.Warnings.Add("Footnotes are only possible in the body of the document, not in headers, footers or text boxes. There the text stays as it was written.");
+            return source;
+        }
+
+        if (open.Count > 0 && isPossible)
+        {
+            editor.Warnings.Add($"{Marks(open)} stays plain text, because it has no footnote text. A new footnote needs both in the same content or the same table cell: [^{open[0]}] in the text and a line '[^{open[0]}]: text of the footnote'. An existing one keeps the mark that read_docx shows.");
+        }
+
+        return Notes.Reference().Replace(rest, match =>
+        {
+            if (!_noteTexts.ContainsKey(match.Groups[1].Value) || _notes.Count >= MaxNotes)
+            {
+                return match.Value;
+            }
+
+            _notes.Add(new NewNote(match.Groups[1].Value));
+            return $"⸢{(char)(FirstNote + _notes.Count - 1)}⸣";
+        });
+    }
+
+    /// <summary>In Programmcode, Bildbeschreibungen und Schaubildern bleibt ein Verweis, wie er geschrieben wurde.</summary>
+    private string Literal(string text) =>
+        _notes.Count == 0 ? text : NoteMark().Replace(text, match => $"[^{_notes[match.Groups[1].Value[0] - FirstNote].Mark}]");
+
+    private string WithoutNotes(string text) => _notes.Count == 0 ? text : NoteMark().Replace(text, "");
+
+    [GeneratedRegex("⸢([\uE400-\uE7FF])⸣")]
+    private static partial Regex NoteMark();
+
 
     /// <summary>Ein einzelner Absatz, in dem nur Auszeichnungen wie **fett** gelten, etwa für eine Tabellenzelle.</summary>
     public XElement Line(string text)
     {
         var paragraph = new XElement(W + "p");
-        foreach (var (index, line) in LineBreaks().Split(text).Index())
+        // Eine Zelle bekommt eine Fußnote wie jeder andere Text: mit der Zeile "[^1]: Text" unter ihrem Text.
+        foreach (var (index, line) in LineBreaks().Split(TakeNotes(text.ReplaceLineEndings("\n"), isLine: true)).Index())
         {
             if (index > 0)
             {
@@ -87,6 +171,7 @@ internal sealed partial class MarkdownRenderer(
             Inline(paragraph, MarkdownText.ParseLine(line), default);
         }
 
+        WarnAboutNotes();
         return paragraph;
     }
 
@@ -127,17 +212,17 @@ internal sealed partial class MarkdownRenderer(
                 _quotes--;
                 break;
             case FencedCodeBlock diagram when Diagram.Is(diagram.Info):
-                Picture(Paragraph(), Diagram.Draw(diagram.Lines.ToString(), editor.Language), diagram.Arguments is { Length: > 0 } title ? title : "Diagramm");
+                Picture(Paragraph(), Diagram.Draw(Literal(diagram.Lines.ToString()), editor.Language), diagram.Arguments is { Length: > 0 } title ? Literal(title) : "Diagramm");
                 break;
             case CodeBlock code:
-                Code(code.Lines.ToString().TrimEnd('\n'));
+                Code(Literal(code.Lines.ToString().TrimEnd('\n')));
                 break;
             case ThematicBreakBlock:
                 Property(Paragraph(), new XElement(W + "pBdr", new XElement(
                     W + "bottom", Attribute("val", "single"), Attribute("sz", 6), Attribute("space", 1), Attribute("color", "A6A6A6"))));
                 break;
             case HtmlBlock html:
-                Html(html.Lines.ToString().Trim());
+                Html(Literal(html.Lines.ToString().Trim()));
                 break;
             case Table table:
                 Table(table);
@@ -475,7 +560,7 @@ internal sealed partial class MarkdownRenderer(
                         : look with { Italic = true, Own = look.Own == "i" ? null : look.Own });
                     break;
                 case LinkInline { IsImage: true } image:
-                    Picture(paragraph, editor.Images[image.Url ?? ""], MarkdownText.Plain(image));
+                    Picture(paragraph, editor.Images[image.Url ?? ""], Literal(MarkdownText.Plain(image)));
                     break;
                 case LinkInline link:
                     Inline(paragraph, link, look with { Link = link.Url });
@@ -502,7 +587,38 @@ internal sealed partial class MarkdownRenderer(
         }
     }
 
+    /// <summary>Schreibt Text. Wo er auf eine neue Fußnote verweist, entsteht sie.</summary>
     private void Write(XElement paragraph, string text, Look look, bool isCode = false)
+    {
+        if (_notes.Count == 0 || !NoteMark().IsMatch(text))
+        {
+            WriteText(paragraph, text, look, isCode);
+            return;
+        }
+
+        if (isCode)
+        {
+            WriteText(paragraph, Literal(text), look, isCode);
+            return;
+        }
+
+        // Der Verweis steht hinter einem Link, nicht darin.
+        look = look.Link is null ? look : look with { Link = WithoutNotes(look.Link) };
+        foreach (var (index, piece) in NoteMark().Split(text).Index())
+        {
+            if (index % 2 == 0)
+            {
+                WriteText(paragraph, piece, look, isCode);
+                continue;
+            }
+
+            var note = _notes[piece[0] - FirstNote];
+            note.IsUsed = true;
+            paragraph.Add(editor.Notes.Add(_noteTexts[note.Mark]));
+        }
+    }
+
+    private void WriteText(XElement paragraph, string text, Look look, bool isCode)
     {
         if (text.Length == 0)
         {
