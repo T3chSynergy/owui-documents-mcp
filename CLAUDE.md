@@ -31,6 +31,7 @@ Betrieb und Arbeitsweise folgen dem Schwesterprojekt
 | Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
 | Installation unter Windows | `deploy/windows/` (Windows PowerShell 5.1) |
 | Docker-Image | `Dockerfile`, `deploy/docker/` (Schriften, Beispiel für Docker Compose) |
+| Prüfungen und Veröffentlichen des Images | `.github/workflows/pr-checks.yml` |
 
 Entscheidungen, die man dem Code nicht ansieht:
 
@@ -64,6 +65,10 @@ Entscheidungen, die man dem Code nicht ansieht:
 - **Änderungen** immer über einen Pull Request mit der Vorlage aus `.github/pull_request_template.md`. Doku im selben PR
   anpassen, wenn sich Verhalten oder Konfiguration ändert.
 - **Mergen nur, wenn der Maintainer es ausdrücklich sagt** und die CI auf dem aktuellen Stand grün ist.
+- **Ein Merge auf `main` veröffentlicht das Docker-Image** als `ghcr.io/t3chsynergy/owui-documents-mcp`, unter der
+  Version aus `OwuiDocumentsMcp.csproj` und als `latest`. Die Version deshalb im selben PR erhöhen, wenn sich das
+  Verhalten ändert. Den Workflow von Hand auf `main` zu starten, baut und veröffentlicht das Image neu, etwa für
+  Sicherheitsupdates der .NET-Laufzeit.
 
 ## Prüfungen vor jedem Push
 
@@ -74,8 +79,8 @@ uvx pre-commit run --all-files          # Markdown, YAML, gitleaks …
 ```
 
 Erstellte Dateien prüfen die Tests gegen das Schema von Office. Die CI installiert den Server zusätzlich im IIS, baut
-das Docker-Image und testet beide mit einem echten Open WebUI (`OpenWebUiTests`, lokal mit `OWUI_TEST_URL` und
-`MCP_TEST_URL`).
+das Docker-Image für x64 und ARM64 und testet alle mit einem echten Open WebUI (`OpenWebUiTests`, lokal mit
+`OWUI_TEST_URL` und `MCP_TEST_URL`).
 
 ## Dateiformate
 

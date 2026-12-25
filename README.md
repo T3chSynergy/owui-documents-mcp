@@ -57,14 +57,19 @@ WebUI, zum Beispiel `https://server.firma.local/owui-documents/mcp`. Schritt fü
 Konnektor in Open WebUI, Einstellungen, Update und Fehlersuche:
 [docs/installation-windows.md](docs/installation-windows.md).
 
-**Docker:** Das Image aus dem Repository bauen und neben Open WebUI starten:
+**Docker:** Das Image liegt für x64 und ARM64 auf ghcr.io. Als Dienst neben Open WebUI in Docker Compose:
 
-```bash
-docker build -t owui-documents-mcp .
-docker compose -f deploy/docker/compose.yaml up -d
+```yaml
+  owui-documents-mcp:
+    image: ghcr.io/t3chsynergy/owui-documents-mcp:latest
+    restart: unless-stopped
+    environment:
+      Documents__OpenWebUiUrl: http://open-webui:8080
+      TZ: Europe/Berlin
 ```
 
-Open WebUI erreicht den Server dann unter `http://owui-documents-mcp:8080/mcp`. Einstellungen, eigene Vorlagen,
+Open WebUI erreicht den Server dann unter `http://owui-documents-mcp:8080/mcp`. Ein vollständiges Beispiel steht in
+[deploy/docker/compose.yaml](deploy/docker/compose.yaml). Start mit `docker run`, Einstellungen, eigene Vorlagen,
 Schriften und Fehlersuche: [docs/installation-docker.md](docs/installation-docker.md).
 
 ## Benutzen
@@ -228,8 +233,8 @@ Documents__OpenWebUiUrl=http://localhost:3000 dotnet run --project src/OwuiDocum
 ```
 
 Der Server läuft dann unter `http://localhost:8000/mcp` und nimmt die Vorlagen aus `templates/`. Die CI installiert
-jeden Stand mit dem Installationsskript in einen IIS, baut das Docker-Image und prüft beide mit einem echten Open
-WebUI.
+jeden Stand mit dem Installationsskript in einen IIS, baut das Docker-Image für x64 und ARM64 und prüft alle mit einem
+echten Open WebUI. Nach einem Merge auf `main` veröffentlicht sie das Image auf ghcr.io.
 
 ## Lizenz
 

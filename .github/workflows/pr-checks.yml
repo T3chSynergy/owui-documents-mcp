@@ -2,7 +2,8 @@
 # Die Prüfungen aus .pre-commit-config.yaml lassen sich lokal genauso ausführen.
 # Der Job "Windows (Probe-Installation)" installiert das Artefakt mit dem
 # Installationsskript im IIS und prüft es mit einem echten Open WebUI.
-# Der Job "Docker" baut das Image und prüft es neben dem Image von Open WebUI.
+# Die Jobs "Docker" bauen das Image und prüfen es neben dem Image von Open WebUI.
+# Auf main veröffentlicht der Job "Docker-Image veröffentlichen" es danach auf ghcr.io.
 name: PR-Checks
 
 on:
@@ -319,11 +320,19 @@ jobs:
             Format-List TimeCreated, ProviderName, LevelDisplayName, Message | Out-String -Width 200
 
   docker:
-    # Wie in docs/installation-docker.md: Image bauen, mit dem Beispiel für Docker
-    # Compose neben dem Image von Open WebUI starten, dann derselbe Test wie im IIS.
-    name: Docker (Image, Probe mit Open WebUI)
-    runs-on: ubuntu-latest
+    # Wie in docs/installation-docker.md, auf x64 und ARM64: Image bauen, mit dem Beispiel für
+    # Docker Compose neben dem Image von Open WebUI starten, dann derselbe Test wie im IIS.
+    name: Docker (${{ matrix.arch }}, Probe mit Open WebUI)
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
     env:
       OWUI_VERSION: "0.14.3"
       OWUI_TEST_URL: http://localhost:3000/
@@ -350,7 +359,7 @@ jobs:
 
       - name: Mit Open WebUI starten (Beispiel für Docker Compose)
         run: |
-          # Wie das Beispiel, aber mit fester Version von Open WebUI und ohne Modelle.
+          # Wie das Beispiel, aber mit dem eben gebauten Image, fester Version von Open WebUI und ohne Modelle.
           cat > "$RUNNER_TEMP/test.yaml" <<EOF
           services:
             open-webui:
@@ -361,6 +370,9 @@ jobs:
                 ENABLE_OPENAI_API: "false"
                 OFFLINE_MODE: "true"
                 HF_HUB_OFFLINE: "1"
+            owui-documents-mcp:
+              image: owui-documents-mcp
+              pull_policy: never
           EOF
           docker compose -f "$COMPOSE" -f "$RUNNER_TEMP/test.yaml" up -d --wait --wait-timeout 600
 
@@ -373,6 +385,11 @@ jobs:
           # Der Server läuft ohne Rechte von root, unter der Nummer aus der Anleitung.
           user=$(docker compose -f "$COMPOSE" exec -T owui-documents-mcp id -u)
           [[ $user == 1654 ]]
+          # Es läuft das eben gebaute Image, nicht das veröffentlichte.
+          container=$(docker compose -f "$COMPOSE" ps -q owui-documents-mcp)
+          running=$(docker inspect -f '{{.Image}}' "$container")
+          built=$(docker image inspect -f '{{.Id}}' owui-documents-mcp)
+          [[ $running == "$built" ]]
 
       - name: .NET einrichten
         uses: actions/setup-dotnet@v6
@@ -393,3 +410,60 @@ jobs:
         run: |
           docker compose -f "$COMPOSE" ps -a
           docker compose -f "$COMPOSE" logs --tail 80
+
+  image:
+    # Baut das Image für x64 und ARM64, wenn alle Prüfungen bestanden sind. Auf main veröffentlicht
+    # der Job es auf ghcr.io. Von Hand auf einem anderen Zweig gestartet, baut er nur.
+    name: Docker-Image veröffentlichen
+    needs: [pre-commit, dotnet, windows, windows-install, docker]
+    if: github.event_name != 'pull_request' && github.repository == 'T3chSynergy/owui-documents-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/t3chsynergy/owui-documents-mcp
+      PUBLISH: ${{ github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Version lesen
+        id: version
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/OwuiDocumentsMcp/OwuiDocumentsMcp.csproj)
+          echo "Version $version"
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: QEMU für ARM64 einrichten
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Buildx einrichten
+        uses: docker/setup-buildx-action@v4
+
+      - name: An ghcr.io anmelden
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image bauen und auf main veröffentlichen
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}

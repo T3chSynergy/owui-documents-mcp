@@ -1,4 +1,5 @@
 # Image für owui-documents-mcp unter Linux. Anleitung: docs/installation-docker.md
+# Die CI veröffentlicht es nach jedem Merge auf main als ghcr.io/t3chsynergy/owui-documents-mcp.
 #
 #   docker build -t owui-documents-mcp .
 
@@ -18,6 +19,11 @@ RUN dotnet publish src/OwuiDocumentsMcp -c Release -a "$TARGETARCH" --no-restore
 
 # Zweite Stufe: das Image, das läuft.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble
+
+# Verknüpft das veröffentlichte Image mit dem Repository.
+LABEL org.opencontainers.image.source="https://github.com/T3chSynergy/owui-documents-mcp" \
+  org.opencontainers.image.description="MCP-Server für Open WebUI: Word, Excel und PowerPoint lesen und erstellen" \
+  org.opencontainers.image.licenses="MIT"
 
 # Zum Zeichnen von Folien, Mermaid und SVG braucht der Server die Schriftverwaltung von Linux und Schriften. Carlito,
 # Caladea und Liberation haben die Maße von Calibri, Cambria, Arial, Arial Narrow, Times New Roman und Courier New.

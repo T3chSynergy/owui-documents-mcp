@@ -17,9 +17,8 @@ services:
       - open-webui:/app/backend/data
 
   owui-documents-mcp:
-    # Baut das Image aus diesem Repository, falls es noch keines mit diesem Namen gibt.
-    build: ../..
-    image: owui-documents-mcp
+    # "latest" ist der Stand von main. Eine Nummer wie ":0.6.0" hält eine Version fest.
+    image: ghcr.io/t3chsynergy/owui-documents-mcp:latest
     restart: unless-stopped
     # Eigene Vorlagen: einen Ordner "vorlagen" neben dieser Datei anlegen und die beiden Zeilen einschalten.
     # Ohne sie gelten die Beispielvorlagen aus dem Image.

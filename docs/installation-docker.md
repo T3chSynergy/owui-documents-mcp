@@ -6,23 +6,23 @@ sind dieselben wie unter Windows. Was im Betrieb anders ist, steht unter
 
 ## Voraussetzungen
 
-- Docker Engine ab Version 23 mit Docker Compose, oder Docker Desktop. Gebaut und getestet ist das Image für x64.
+- Docker Engine mit Docker Compose, oder Docker Desktop, auf x64 oder ARM64
 - Open WebUI ab 0.14.3
 - Netzwerk: Open WebUI erreicht den Container, und der Container erreicht Open WebUI. Im selben Docker-Netz geht
   beides über die Namen der Container.
-- zum Bauen Zugriff auf `mcr.microsoft.com`, `api.nuget.org` und die Paketquellen von Ubuntu
+- Zugriff auf `ghcr.io`, um das Image zu laden
 
-Ein fertiges Image zum Herunterladen gibt es nicht. Es wird aus dem Repository gebaut.
+## Schritt 1: Image holen
 
-## Schritt 1: Image bauen
+Das Image liegt öffentlich in der Registry von GitHub, für x64 und ARM64:
 
 ```bash
-git clone https://github.com/T3chSynergy/owui-documents-mcp.git
-cd owui-documents-mcp
-docker build -t owui-documents-mcp .
+docker pull ghcr.io/t3chsynergy/owui-documents-mcp:latest
 ```
 
-Das Image enthält das Programm, die drei Beispielvorlagen und freie Schriften, siehe [Schriften](#schriften).
+`latest` ist der Stand von `main`. Eine Nummer wie `:0.6.0` hält eine Version fest. Das Image enthält das Programm,
+die drei Beispielvorlagen und freie Schriften, siehe [Schriften](#schriften). Wer es lieber selbst baut, findet den Weg
+unter [Image selbst bauen](#image-selbst-bauen).
 
 ## Schritt 2: Starten
 
@@ -34,7 +34,7 @@ WebUI und der Port im Container, nicht der nach außen veröffentlichte.
 
 ```yaml
   owui-documents-mcp:
-    image: owui-documents-mcp
+    image: ghcr.io/t3chsynergy/owui-documents-mcp:latest
     restart: unless-stopped
     environment:
       Documents__OpenWebUiUrl: http://open-webui:8080
@@ -42,9 +42,12 @@ WebUI und der Port im Container, nicht der nach außen veröffentlichte.
 ```
 
 Einen eigenen Port braucht der Server nicht, Open WebUI spricht ihn im Docker-Netz an. Wer beides neu aufsetzt oder es
-erst ausprobieren will, nimmt das Beispiel [deploy/docker/compose.yaml](../deploy/docker/compose.yaml):
+erst ausprobieren will, nimmt das Beispiel [deploy/docker/compose.yaml](../deploy/docker/compose.yaml) aus dem
+Repository:
 
 ```bash
+git clone https://github.com/T3chSynergy/owui-documents-mcp.git
+cd owui-documents-mcp
 docker compose -f deploy/docker/compose.yaml up -d
 ```
 
@@ -55,7 +58,8 @@ docker compose -f deploy/docker/compose.yaml up -d
 docker network create owui
 docker network connect owui open-webui
 docker run -d --name owui-documents-mcp --restart unless-stopped --network owui \
-    -e Documents__OpenWebUiUrl=http://open-webui:8080 -e TZ=Europe/Berlin owui-documents-mcp
+    -e Documents__OpenWebUiUrl=http://open-webui:8080 -e TZ=Europe/Berlin \
+    ghcr.io/t3chsynergy/owui-documents-mcp:latest
 ```
 
 `open-webui` ist hier der Name des Containers von Open WebUI. Wird dieser Container neu angelegt, etwa bei einem
@@ -66,7 +70,8 @@ Update, gehört er wieder in das Netz: mit `--network owui` in seinem `docker ru
 
 ```bash
 docker run -d --name owui-documents-mcp --restart unless-stopped -p 127.0.0.1:8080:8080 \
-    -e Documents__OpenWebUiUrl=https://openwebui.firma.local -e TZ=Europe/Berlin owui-documents-mcp
+    -e Documents__OpenWebUiUrl=https://openwebui.firma.local -e TZ=Europe/Berlin \
+    ghcr.io/t3chsynergy/owui-documents-mcp:latest
 ```
 
 Der Container spricht nur HTTP, und der Port ist so nur auf dem Docker-Host selbst erreichbar. Davor gehört ein
@@ -157,17 +162,29 @@ die echte.
 ## Update
 
 ```bash
-git pull
-docker build --pull -t owui-documents-mcp .
+docker compose -f deploy/docker/compose.yaml pull owui-documents-mcp
 docker compose -f deploy/docker/compose.yaml up -d
 ```
 
-Ohne Docker Compose ersetzen `docker rm -f owui-documents-mcp` und das `docker run` aus Schritt 2 die letzte Zeile.
-Der Server hat keinen eigenen Zustand. Einstellungen und Vorlagen liegen außerhalb des Images und bleiben erhalten.
-Während des Wechsels sind die Werkzeuge einige Sekunden nicht erreichbar.
+Ohne Docker Compose: `docker pull ghcr.io/t3chsynergy/owui-documents-mcp:latest`, dann `docker rm -f owui-documents-mcp`
+und das `docker run` aus Schritt 2. Der Server hat keinen eigenen Zustand. Einstellungen und Vorlagen liegen außerhalb
+des Images und bleiben erhalten. Während des Wechsels sind die Werkzeuge einige Sekunden nicht erreichbar.
 
-`--pull` holt dabei den aktuellen Stand der .NET-Laufzeit von Microsoft. Sicherheitsupdates dafür erscheinen
-monatlich. Es lohnt sich deshalb, das Image auch ohne neue Version des Servers regelmäßig neu zu bauen.
+Das Image entsteht bei jeder Änderung auf `main` neu und enthält die .NET-Laufzeit von Microsoft vom Tag seines Baus.
+Sicherheitsupdates dafür erscheinen monatlich. Wer darauf nicht bis zur nächsten Änderung warten will, baut das Image
+selbst.
+
+## Image selbst bauen
+
+```bash
+git clone https://github.com/T3chSynergy/owui-documents-mcp.git
+cd owui-documents-mcp
+docker build --pull -t owui-documents-mcp .
+```
+
+Dafür braucht es Docker Engine ab Version 23 und Zugriff auf `mcr.microsoft.com`, `api.nuget.org` und die Paketquellen
+von Ubuntu. `--pull` holt die aktuelle .NET-Laufzeit. In den Beispielen steht dann `owui-documents-mcp` statt
+`ghcr.io/t3chsynergy/owui-documents-mcp:latest`.
 
 ## Fehlersuche
 
@@ -199,13 +216,13 @@ Alles, was Open WebUI und das Modell betrifft, steht in der
 - Bilder von Folien und Schaubilder entstehen mit den freien Schriften aus dem Image, nicht mit denen von Windows.
 - HTTPS übernimmt ein Reverse Proxy, wenn die Verbindung das Docker-Netz verlässt.
 - Vorlagen von einem Fileserver hängt der Docker-Host ein und gibt sie als Ordner an den Container weiter.
-- Ein Installationsskript gibt es nicht. Ein Update ist ein neu gebautes Image.
+- Ein Installationsskript gibt es nicht. Ein Update ist ein neues Image.
 
 ## Entfernen
 
 ```bash
 docker compose -f deploy/docker/compose.yaml down    # einzeln gestartet: docker rm -f owui-documents-mcp
-docker image rm owui-documents-mcp
+docker image rm ghcr.io/t3chsynergy/owui-documents-mcp:latest
 ```
 
 `down` entfernt im Beispiel auch den Container von Open WebUI, dessen Daten im Volume bleiben erhalten. Den Konnektor in

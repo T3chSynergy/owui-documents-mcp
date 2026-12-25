@@ -45,7 +45,8 @@ Das Docker-Image baut auf dem Image `mcr.microsoft.com/dotnet/aspnet` von Micros
 | `libfontconfig1`, `fontconfig-config` | Schriftverwaltung | MIT-ähnlich | Keith Packard und andere |
 
 Die Lizenztexte dieser Pakete und aller übrigen Teile von Ubuntu stehen im Image unter
-`/usr/share/doc/<Paket>/copyright`.
+`/usr/share/doc/<Paket>/copyright`, die der .NET-Laufzeit (MIT) unter `/usr/share/dotnet`. Die Quelltexte der Pakete
+stellt Ubuntu bereit: <https://packages.ubuntu.com>.
 
 ## Lizenztexte
 
