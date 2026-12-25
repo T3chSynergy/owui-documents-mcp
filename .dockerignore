@@ -1,0 +1,9 @@
+# Ins Image kommt nur, was das Dockerfile braucht.
+*
+!src/OwuiDocumentsMcp/
+!templates/
+!deploy/docker/fonts.conf
+!LICENSE
+!THIRD-PARTY-NOTICES.md
+**/bin/
+**/obj/

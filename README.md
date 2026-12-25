@@ -2,7 +2,8 @@
 
 Ein MCP-Server für [Open WebUI](https://openwebui.com) ab Version 0.14.3. Er gibt dem Sprachmodell Werkzeuge, um
 Word-, Excel- und PowerPoint-Dateien (`.docx`, `.xlsx`, `.pptx`) wirklich zu lesen, neu zu erstellen und dabei
-Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem Windows Server.
+Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem Windows Server oder als Container
+mit Docker.
 
 - **Lesen, was im Dokument steckt.** Bei Excel sieht das Modell Formeln und ihre Ergebnisse, Tabellen, Namen,
   Diagramme, bedingte Formate, Eingaberegeln, Kommentare und Fehlerwerte. Bei Word kommen Gliederung,
@@ -33,7 +34,7 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 ## Funktionsweise
 
 ```text
-Chat in Open WebUI  ──►  MCP-Server im IIS               ──►  Dateien in Open WebUI
+Chat in Open WebUI  ──►  MCP-Server                      ──►  Dateien in Open WebUI
 Modell ruft ein          prüft die Sitzung, liest oder        im Namen der Person,
 Werkzeug auf             erstellt das Dokument                die gerade chattet
 ```
@@ -44,7 +45,8 @@ Dateien, die diese Person auch selbst öffnen darf.
 
 ## Installation
 
-Das Artefakt `owui-documents-mcp` aus GitHub Actions entpacken und in einer PowerShell als Administrator:
+**Windows Server mit IIS:** Das Artefakt `owui-documents-mcp` aus GitHub Actions entpacken und in einer PowerShell als
+Administrator:
 
 ```powershell
 .\Install-OwuiDocumentsMcp.ps1 -SiteName 'Default Web Site' -OpenWebUiUrl https://openwebui.firma.local
@@ -54,6 +56,21 @@ Das Skript richtet den Server als Anwendung in der vorhandenen Website ein, prü
 WebUI, zum Beispiel `https://server.firma.local/owui-documents/mcp`. Schritt für Schritt, mit eigener Website, dem
 Konnektor in Open WebUI, Einstellungen, Update und Fehlersuche:
 [docs/installation-windows.md](docs/installation-windows.md).
+
+**Docker:** Das Image liegt für x64 und ARM64 auf ghcr.io. Als Dienst neben Open WebUI in Docker Compose:
+
+```yaml
+  owui-documents-mcp:
+    image: ghcr.io/t3chsynergy/owui-documents-mcp:latest
+    restart: unless-stopped
+    environment:
+      Documents__OpenWebUiUrl: http://open-webui:8080
+      TZ: Europe/Berlin
+```
+
+Open WebUI erreicht den Server dann unter `http://owui-documents-mcp:8080/mcp`. Ein vollständiges Beispiel steht in
+[deploy/docker/compose.yaml](deploy/docker/compose.yaml). Start mit `docker run`, Einstellungen, eigene Vorlagen,
+Schriften und Fehlersuche: [docs/installation-docker.md](docs/installation-docker.md).
 
 ## Benutzen
 
@@ -183,7 +200,8 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - **Folien als Bild:** Der Server zeichnet sie selbst, ohne PowerPoint. Layout, Farben, Text, Tabellen und Diagramme sind
   nah am Original, Zeilenumbrüche können leicht abweichen. Es fehlen Animationen, 3D und die meisten Effekte. Was der
   Server auf einer Folie nicht zeichnen kann, etwa EMF-Bilder oder Netzdiagramme, nennt er dem Modell. Fehlt ihm eine
-  Schrift, nimmt er eine ähnliche und sagt das dem Modell. Word und Excel zeigt er nicht als Bild.
+  Schrift, nimmt er eine ähnliche und sagt das dem Modell. Im Docker-Image stehen für die Schriften von Office freie
+  Schriften mit denselben Maßen. Word und Excel zeigt er nicht als Bild.
 - **Vorschau in Open WebUI:** Sie zeigt Präsentationen nur vereinfacht. Farben und Ausrichtung aus dem Folienmaster,
   Aufzählungszeichen und manche Diagramme fehlen dort, lange Überschriften sind abgeschnitten. Maßgeblich ist die
   heruntergeladene Datei in PowerPoint.
@@ -215,7 +233,8 @@ Documents__OpenWebUiUrl=http://localhost:3000 dotnet run --project src/OwuiDocum
 ```
 
 Der Server läuft dann unter `http://localhost:8000/mcp` und nimmt die Vorlagen aus `templates/`. Die CI installiert
-jeden Stand mit dem Installationsskript in einen IIS und prüft ihn dort mit einem echten Open WebUI.
+jeden Stand mit dem Installationsskript in einen IIS, baut das Docker-Image für x64 und ARM64 und prüft alle mit einem
+echten Open WebUI. Nach einem Merge auf `main` veröffentlicht sie das Image auf ghcr.io.
 
 ## Lizenz
 

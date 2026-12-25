@@ -26,6 +26,19 @@ internal sealed class FontBook : IDisposable
         ['\u009F'] = "•",
     };
 
+    /// <summary>
+    /// Schnitte, die Office im Namen der Schrift nennt, etwa „Calibri Light“ oder „Arial Narrow“. Windows führt sie
+    /// als Schnitte der Familien Calibri und Arial und findet sie unter dem zusammengesetzten Namen nicht.
+    /// </summary>
+    private static readonly (string Word, int Weight, int Width)[] Cuts =
+    [
+        ("Thin", 100, 0), ("ExtraLight", 200, 0), ("UltraLight", 200, 0), ("Light", 300, 0), ("Semilight", 350, 0),
+        ("Medium", 500, 0), ("Semibold", 600, 0), ("Demibold", 600, 0), ("Demi", 600, 0), ("ExtraBold", 800, 0),
+        ("UltraBold", 800, 0), ("Black", 900, 0), ("Heavy", 900, 0),
+        ("ExtraCondensed", 0, 2), ("Condensed", 0, 3), ("Cond", 0, 3), ("Narrow", 0, 3), ("SemiCondensed", 0, 4),
+        ("Expanded", 0, 7), ("Extended", 0, 7),
+    ];
+
     private readonly Dictionary<(string Name, bool Bold, bool Italic), SKTypeface?> _faces = [];
     private readonly Dictionary<(SKTypeface Face, float Size), SKFont> _fonts = [];
     private readonly Dictionary<(int Letter, bool Bold), SKTypeface?> _helpers = [];
@@ -109,15 +122,59 @@ internal sealed class FontBook : IDisposable
         return (Symbols.GetValueOrDefault(letter, "•"), Substitutes[1]);
     }
 
+    /// <summary>Trennt den Schnitt vom Namen: „Calibri Light“ ist die Familie Calibri mit Strichstärke 300.</summary>
+    internal static (string Family, int? Weight, int? Width) Split(string name)
+    {
+        var family = name.Trim();
+        int? weight = null;
+        int? width = null;
+        while (true)
+        {
+            var cut = Cuts.FirstOrDefault(cut =>
+                family.Length > cut.Word.Length + 1 && family[^(cut.Word.Length + 1)] == ' ' && family.EndsWith(cut.Word, StringComparison.OrdinalIgnoreCase)
+                && (cut.Weight > 0 ? weight is null : width is null));
+            if (cut.Word is null)
+            {
+                return (family, weight, width);
+            }
+
+            family = family[..^(cut.Word.Length + 1)].TrimEnd();
+            weight = cut.Weight > 0 ? cut.Weight : weight;
+            width = cut.Width > 0 ? cut.Width : width;
+        }
+    }
+
     private SKTypeface? Find(string name, bool bold, bool italic)
     {
         if (!_faces.TryGetValue((name, bold, italic), out var face))
         {
-            var style = new SKFontStyle(bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright);
-            _faces[(name, bold, italic)] = face = SKFontManager.Default.MatchFamily(name, style);
+            var slant = italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+            var style = new SKFontStyle(bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, slant);
+            _faces[(name, bold, italic)] = face = SKFontManager.Default.MatchFamily(name, style) ?? Cut(name, bold, slant);
         }
 
         return face;
+    }
+
+    /// <summary>
+    /// Sucht eine Schrift, deren Name den Schnitt enthält, in ihrer Familie. Hat die Familie genau diesen Schnitt nicht,
+    /// gilt die Schrift als fehlend: Der nächstbeste Schnitt wäre anders breit, ohne dass das Modell davon erfährt.
+    /// </summary>
+    private static SKTypeface? Cut(string name, bool bold, SKFontStyleSlant slant)
+    {
+        var (family, weight, width) = Split(name);
+        if (weight is null && width is null)
+        {
+            return null;
+        }
+
+        // Fett gibt es von einem leichten Schnitt nicht, dann gilt das Fett der Familie. Ein Schnitt, der schon fetter
+        // ist, bleibt.
+        var heavy = (int)SKFontStyleWeight.Bold;
+        var wanted = bold ? Math.Max(weight ?? heavy, heavy) : weight ?? (int)SKFontStyleWeight.Normal;
+        var face = SKFontManager.Default.MatchFamily(family, new SKFontStyle(wanted, width ?? (int)SKFontStyleWidth.Normal, slant));
+        var found = face is not null && (width is null || face.FontWidth == width) && (weight is null || (bold && weight < heavy) || face.FontWeight == weight);
+        return found ? face : null;
     }
 
     private SKTypeface? Helper(int letter, bool bold)

@@ -16,8 +16,9 @@ Das gilt für Code, Doku, Tests, Commit-Nachrichten, PR-Texte und Kommentare. Be
 ## Projekt
 
 MCP-Server für Open WebUI ab 0.14.3, mit dem ein Sprachmodell Word-, Excel- und PowerPoint-Dateien liest und erstellt.
-Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](docs/installation-windows.md), Vorlagen:
-[docs/vorlagen.md](docs/vorlagen.md). Technik, Betrieb und Arbeitsweise folgen dem Schwesterprojekt
+Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](docs/installation-windows.md) und
+[docs/installation-docker.md](docs/installation-docker.md), Vorlagen: [docs/vorlagen.md](docs/vorlagen.md). Technik,
+Betrieb und Arbeitsweise folgen dem Schwesterprojekt
 [owui-folder-sync](https://github.com/T3chSynergy/owui-folder-sync).
 
 | Teil | Ort |
@@ -28,7 +29,9 @@ Einstieg: [README.md](README.md), Installation: [docs/installation-windows.md](d
 | Mermaid und SVG zeichnen, Bilder für das Modell umwandeln | `src/OwuiDocumentsMcp/Images/` |
 | Folien als Bild zeichnen | `src/OwuiDocumentsMcp/PowerPoint/Drawing/`, Formen: `Resources/shapes.xml` |
 | Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
-| Installation | `deploy/windows/` (Windows PowerShell 5.1) |
+| Installation unter Windows | `deploy/windows/` (Windows PowerShell 5.1) |
+| Docker-Image | `Dockerfile`, `deploy/docker/` (Schriften, Beispiel für Docker Compose) |
+| Prüfungen und Veröffentlichen des Images | `.github/workflows/pr-checks.yml` |
 
 Entscheidungen, die man dem Code nicht ansieht:
 
@@ -48,6 +51,10 @@ Entscheidungen, die man dem Code nicht ansieht:
 - Folien zeichnet der Server mit eigenem Code. LibreOffice müsste auf dem Server installiert sein, und die freie
   Bibliothek ShapeCrawler lässt Hintergründe aus Layout und Master weg. Kann der Code etwas nicht zeichnen, sagt er es dem
   Modell, statt es wegzulassen.
+- Schriften nennt der Server dem System so, wie sie im Dokument stehen. Unter Linux antwortet die Schriftverwaltung
+  für Calibri oder Arial mit freien Schriften derselben Maße, das Docker-Image bringt sie mit. Windows führt
+  „Calibri Light“ als Schnitt von Calibri, deshalb sucht `FontBook` solche Namen in der Familie. Fehlt eine Schrift,
+  erfährt es das Modell.
 - Meldungen und Beschreibungen für das Modell sind **englisch** und sagen, wie der Aufruf richtig geht. Alles für
   Menschen (Doku, Protokoll, Skriptausgaben, Kommentare) ist **deutsch**.
 - Der Server hat keinen eigenen Zustand und keine eigenen Rechte. Jeder Aufruf trägt die Sitzung der Person.
@@ -58,6 +65,10 @@ Entscheidungen, die man dem Code nicht ansieht:
 - **Änderungen** immer über einen Pull Request mit der Vorlage aus `.github/pull_request_template.md`. Doku im selben PR
   anpassen, wenn sich Verhalten oder Konfiguration ändert.
 - **Mergen nur, wenn der Maintainer es ausdrücklich sagt** und die CI auf dem aktuellen Stand grün ist.
+- **Ein Merge auf `main` veröffentlicht das Docker-Image** als `ghcr.io/t3chsynergy/owui-documents-mcp`, unter der
+  Version aus `OwuiDocumentsMcp.csproj` und als `latest`. Die Version deshalb im selben PR erhöhen, wenn sich das
+  Verhalten ändert. Den Workflow von Hand auf `main` zu starten, baut und veröffentlicht das Image neu, etwa für
+  Sicherheitsupdates der .NET-Laufzeit.
 
 ## Prüfungen vor jedem Push
 
@@ -67,8 +78,9 @@ dotnet format --verify-no-changes
 uvx pre-commit run --all-files          # Markdown, YAML, gitleaks …
 ```
 
-Erstellte Dateien prüfen die Tests gegen das Schema von Office. Die CI installiert den Server zusätzlich im IIS und
-testet ihn mit einem echten Open WebUI (`OpenWebUiTests`, lokal mit `OWUI_TEST_URL` und `MCP_TEST_URL`).
+Erstellte Dateien prüfen die Tests gegen das Schema von Office. Die CI installiert den Server zusätzlich im IIS, baut
+das Docker-Image für x64 und ARM64 und testet alle mit einem echten Open WebUI (`OpenWebUiTests`, lokal mit
+`OWUI_TEST_URL` und `MCP_TEST_URL`).
 
 ## Dateiformate
 

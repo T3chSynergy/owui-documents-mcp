@@ -1,7 +1,8 @@
 # Installation auf Windows Server
 
 Der Server läuft als ASP.NET-Core-Anwendung im IIS, entweder in einer vorhandenen Website oder als eigene Website. Er
-kann auf demselben Server wie Open WebUI laufen oder auf einem anderen.
+kann auf demselben Server wie Open WebUI laufen oder auf einem anderen. Für den Betrieb als Container gibt es eine
+eigene Anleitung: [installation-docker.md](installation-docker.md).
 
 ## Voraussetzungen
 

@@ -86,6 +86,22 @@ public sealed class ImageTests(ServerFixture server) : IClassFixture<ServerFixtu
         Assert.False(web.Pending());
     }
 
+    [Fact]
+    public void Svg_text_takes_the_font_the_system_offers_for_a_name()
+    {
+        // Linux hat kein Arial, aber oft eine Schrift mit denselben Maßen. Ohne eine solche gibt es nichts zu prüfen.
+        // Die Schrift teilen sich alle, die danach fragen. Sie wird deshalb nicht freigegeben.
+        var known = SKFontManager.Default.MatchFamily("Arial");
+        if (known is null)
+        {
+            return;
+        }
+
+        static byte[] Draw(string font) => SvgImage.ToPng(Svg($"<text y=\"40\" font-family=\"{font}\" font-size=\"30\">Größe</text>"));
+        Assert.Equal(Draw(known.FamilyName), Draw("Arial"));
+        Assert.NotEqual(Draw("serif"), Draw("Arial"));
+    }
+
     [Theory]
     [InlineData("<g id=\"a\"><use href=\"#a\"/></g>", "refers to itself")]
     [InlineData("<pattern id=\"a\"><rect fill=\"url(#b)\"/></pattern><pattern id=\"b\"><rect fill=\"url(#a)\"/></pattern>", "refers to itself")]
