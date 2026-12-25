@@ -452,6 +452,23 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Fact]
+    public async Task Text_that_no_longer_fits_is_named()
+    {
+        // In einem Feld steht schon in der Vorlage zu viel Text. Das meldet der Server nicht, denn der Aufruf hat es nicht verursacht.
+        static string Box(string name, string place, string text) => SlideTests.Form(place, text: $"<a:bodyPr/><a:p><a:r><a:rPr lang=\"de-DE\" sz=\"1800\"/><a:t>{text}</a:t></a:r></a:p>")
+            .Replace("name=\"Form\"", $"name=\"{name}\"", StringComparison.Ordinal);
+        const string Long = "Dieser Satz ist viel zu lang für ein so kleines Feld und läuft deshalb weit über dessen unteren Rand hinaus.";
+        var template = Put(SlideTests.Deck(Title("Stand") + Box("Voll", "{2|6|5|1}", Long) + Box("Passt", "{12|6|18|3}", Long)));
+        var (_, answer) = await EditAsync(template, """{"change_shapes": [{"slide": 1, "shape": "Titel", "text": "Neuer Stand"}]}""");
+        Assert.Null(answer["warnings"]);
+
+        // Macht der Aufruf die Schrift so groß, dass der Text nicht mehr in sein Feld passt, steht das in der Antwort, auch ohne view_slides.
+        (_, answer) = await EditAsync(template, """{"change_shapes": [{"slide": 1, "shape": "Passt", "font_size": 40}], "add_shapes": [{"slide": 1, "text": "Quelle", "left": 2, "top": 15, "width": 5}]}""");
+        var warning = Assert.Single(answer["warnings"]!.AsArray())!.ToString();
+        Assert.Matches("""^Slide 1: the text of "Passt" needs \d+\.\d cm height, but there is room for \d+\.\d cm\. Shorten the text, pass a smaller font_size or give the shape more room\.$""", warning);
+    }
+
+    [Fact]
     public async Task Slide_numbers_mean_the_template()
     {
         var deck = SlideTests.Deck(Title("A"), Title("B"), Title("C"));

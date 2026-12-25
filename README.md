@@ -15,7 +15,9 @@ Vorlagen zu verwenden. Er läuft als ASP.NET-Core-App (.NET 10) im IIS auf einem
 - **Bilder und Schaubilder einfügen.** In Word und PowerPoint kommen hochgeladene oder in Open WebUI erzeugte Bilder.
   Ablaufdiagramme und andere Schaubilder schreibt das Modell als Mermaid oder SVG, und der Server zeichnet sie.
 - **Folien ansehen.** Der Server zeichnet Folien als Bild. Ein Modell mit Bildverständnis prüft damit, wie seine
-  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt.
+  Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt. Ändert das Modell eine
+  vorhandene Folie und passt ein Text danach nicht mehr, steht das gleich in der Antwort des Servers. So erfährt es auch
+  ein Modell ohne Bildverständnis.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
   Absätze, Tabellenzeilen und Bilder und setzt Fußnoten. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter

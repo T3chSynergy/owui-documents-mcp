@@ -94,6 +94,13 @@ internal sealed class SlidePainter : IDisposable
         return [.. seen.Select(entry => (entry.Shape, new Box(Emu(entry.Area.Left), Emu(entry.Area.Top), Emu(entry.Area.Width), Emu(entry.Area.Height))))];
     }
 
+    /// <summary>Was an einer Folie auffällt, ohne sie als Bild auszugeben, z. B. Text, der nicht in seinen Rahmen passt.</summary>
+    public IReadOnlyList<string> Hints(int number)
+    {
+        Measure(number);
+        return [.. _hints];
+    }
+
     private void Paint(int number, SKCanvas canvas)
     {
         _number = number;

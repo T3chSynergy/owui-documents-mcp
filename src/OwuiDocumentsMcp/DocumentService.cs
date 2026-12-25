@@ -537,6 +537,8 @@ internal static class DocumentService
         var addedShapes = new List<string>();
         if (source is not null)
         {
+            using var painter = new SlidePainter(editor.Deck);
+            var overflow = new OverflowCheck(painter, editor.Deck, [.. (input.ChangeShapes ?? []).Select(change => change.Slide), .. (input.AddShapes ?? []).Select(shape => shape.Slide)]);
             editor.Fill(values);
             replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
             var shapes = new ShapeChanges(editor);
@@ -562,7 +564,7 @@ internal static class DocumentService
             }
 
             // Zuletzt, damit der freie Platz so gesucht wird, wie die Folie nach den übrigen Änderungen aussieht.
-            using var additions = new ShapeAdditions(editor);
+            var additions = new ShapeAdditions(editor, painter);
             var newShapes = input.AddShapes ?? [];
             foreach (var (index, shape) in newShapes.Index())
             {
@@ -575,6 +577,16 @@ internal static class DocumentService
                 // Was derselbe Aufruf danach noch ohne Stelle auf diese Folie setzt, braucht auch Platz.
                 var later = newShapes.Skip(index + 1).Where(other => other.Slide == shape.Slide && (other.Left is null || other.Top is null)).ToList();
                 addedShapes.Add(additions.Apply(shape, $"add_shapes[{index}]", number, later));
+            }
+
+            // Was view_slides zu den geänderten Folien sagen würde, steht gleich in der Antwort. Ein Modell ohne Augen erführe es sonst nie.
+            foreach (var (slide, hint) in overflow.New())
+            {
+                var subject = hint.Split(" needs ")[0];
+                if (places.FindIndex(found => found.Old == slide) + 1 is var number and > 0 && !editor.Warnings.Exists(warning => warning.StartsWith($"Slide {number}: {subject} ", StringComparison.Ordinal)))
+                {
+                    editor.Warnings.Add($"Slide {number}: {hint}. Shorten the text, pass a smaller font_size or give the shape more room.");
+                }
             }
         }
 

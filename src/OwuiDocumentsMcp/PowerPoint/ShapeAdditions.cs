@@ -11,7 +11,9 @@ namespace OwuiDocumentsMcp.PowerPoint;
 /// Ergänzt vorhandene Folien um Textfelder, Tabellen, Diagramme und Bilder. Ohne Angabe einer Stelle kommt das Neue in
 /// einen leeren Platzhalter oder auf die größte freie Fläche der Folie.
 /// </summary>
-internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
+/// <param name="editor">Bearbeitet die Präsentation.</param>
+/// <param name="painter">Misst, was auf den Folien der Vorlage wo zu sehen ist.</param>
+internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter painter)
 {
     private const double EmuPerCm = 360_000;
     private const int EmuPerPoint = 12_700;
@@ -19,7 +21,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
     private static readonly XNamespace P = Ns.P;
 
     private readonly Presentation _deck = editor.Deck;
-    private readonly SlidePainter _painter = new(editor.Deck);
+    private readonly SlidePainter _painter = painter;
 
     /// <summary>
     /// Je Folie der Vorlage der Streifen unter dem, was dieser Aufruf dort zuletzt hingesetzt hat. Ein Text, der darauf
@@ -34,8 +36,6 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
 
     /// <summary>So viel Abstand bleibt zwischen dem Neuen und seinen Nachbarn.</summary>
     private long Gap => _deck.Width / 100;
-
-    public void Dispose() => _painter.Dispose();
 
     /// <summary>Was auf einer Folie Platz belegt.</summary>
     private sealed record Taken(Box Box, string Name);
