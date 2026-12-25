@@ -104,7 +104,7 @@ internal sealed class CreateDocxInput
     [Description("Change cells, add or delete rows of existing tables")]
     public List<TableChangeInput>? ChangeTables { get; init; }
 
-    [Description("New text for existing footnotes and endnotes: their mark from read_docx, '2' for [^2] or 'e3' for [^e3], and the text. Unchanged words keep their look")]
+    [Description("New text for existing footnotes and endnotes: their mark from read_docx, '2' for [^2] or 'e3' for [^e3], and the text. The marks count as Word does, by the place in the text. Unchanged words keep their look")]
     public Dictionary<string, string>? ChangeFootnotes { get; init; }
 
     [Description("Change the look of existing text")]

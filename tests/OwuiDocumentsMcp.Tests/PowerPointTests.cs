@@ -143,6 +143,7 @@ public sealed class PowerPointTests(ServerFixture server) : IClassFixture<Server
     [InlineData("""{"title": "x", "layout": "Nope"}""", "\"Title Only\"")]
     [InlineData("""{"title": "x", "placeholders": {"99": "a"}}""", "has no placeholder")]
     [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": {"s": [1, 2]}}}""", "2 values for 1")]
+    [InlineData("""{"title": "x", "chart": {"type": "pie", "categories": ["a"], "series": [{"name": "s", "values": [1]}]}}""", "chart.series: expected an object with the names as keys")]
     public async Task Mistakes_are_explained(string slide, string hint) =>
         await server.RefuseAsync("create_pptx", JsonNode.Parse($$"""{"filename": "x", "slides": [{{slide}}] }""")!, hint);
 

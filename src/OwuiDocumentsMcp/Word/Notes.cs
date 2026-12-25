@@ -21,19 +21,11 @@ internal sealed partial class Notes(WordEditor editor)
 
     // Lesen
 
-    /// <summary>Verweise auf Noten, wie read_docx sie im Text zeigt, also ohne die in gelöschtem Text.</summary>
-    public static IEnumerable<XElement> References(XElement block) =>
-        block.Descendants().Where(node => (node.Name == W + "footnoteReference" || node.Name == W + "endnoteReference")
-            && !node.Ancestors().TakeWhile(outer => outer != block).Any(outer => outer.Name == W + "del" || outer.Name == W + "moveFrom"));
-
-    /// <summary>Das Zeichen einer Note in read_docx: "2" für eine Fußnote, "e3" für eine Endnote.</summary>
-    public static string MarkOf(XElement reference) => $"{(reference.Name == W + "endnoteReference" ? "e" : "")}{reference.Get(W + "id")}";
-
     /// <summary>Die Noten, auf die ein Block verweist, mit ihrem Text und in der Reihenfolge der Verweise.</summary>
     public static List<(string Mark, string Text)> Of(WordParts parts, XElement block)
     {
         var found = new List<(string Mark, string Text)>();
-        foreach (var mark in References(block).Select(MarkOf).Distinct())
+        foreach (var mark in NoteMarks.References(block).Select(parts.NoteMarks.Of).Distinct())
         {
             if (Find(parts, mark) is var (part, note, _))
             {
@@ -66,23 +58,20 @@ internal sealed partial class Notes(WordEditor editor)
 
         return string.Join("<br>", texts.Where(text => text.Length > 0));
 
-        string Read(XElement paragraph) => new ParagraphReader(parts.Package, part).Read(paragraph).Trim();
+        // Der Abstand hinter der Nummer gehört nicht zum Text, auch wenn er als eingefügt oder gelöscht markiert ist.
+        string Read(XElement paragraph) => SpaceInMark().Replace(new ParagraphReader(parts.Package, part, parts.NoteMarks).Read(paragraph).Trim(), "$1");
     }
 
-    /// <summary>Alle Zeichen von Noten des Dokuments, für Meldungen.</summary>
-    private static List<string> All(WordParts parts) =>
-    [
-        .. new[] { ("footnote", ""), ("endnote", "e") }.SelectMany(kind => parts.Part(kind.Item1 + "s")?.Elements(W + kind.Item1).Where(IsNote)
-            .Select(note => kind.Item2 + note.Get(W + "id")) ?? []),
-    ];
+    [GeneratedRegex(@"^(\[[+-]) +")]
+    private static partial Regex SpaceInMark();
 
     /// <summary>Trennlinien stehen im selben Teil wie die Noten, sind aber keine.</summary>
     private static bool IsNote(XElement note) => note.Get(W + "type") is null or "normal";
 
-    private static (string Part, XElement Note, string Kind)? Find(WordParts parts, string mark)
+    /// <summary>Die Note zu einem Zeichen aus read_docx.</summary>
+    public static (string Part, XElement Note, string Kind)? Find(WordParts parts, string mark)
     {
-        var (kind, id) = mark.StartsWith('e') ? ("endnote", mark[1..]) : ("footnote", mark);
-        if (parts.Package.Related(parts.Main, kind + "s").FirstOrDefault() is not { } part)
+        if (parts.NoteMarks.Find(mark) is not var (kind, id) || parts.Package.Related(parts.Main, kind + "s").FirstOrDefault() is not { } part)
         {
             return null;
         }
@@ -160,6 +149,12 @@ internal sealed partial class Notes(WordEditor editor)
     /// <summary>Ein Verweis im Text.</summary>
     [GeneratedRegex(@"\[\^([^\]\[\s]{1,40})\]")]
     public static partial Regex Reference();
+
+    /// <summary>Zeichen, wie Modelle sie für Fußnoten wählen. Anderes in "[^…]" ist eher eine Zeichenklasse aus einem regulären Ausdruck.</summary>
+    public static bool IsPlain(string mark) => PlainMark().IsMatch(mark);
+
+    [GeneratedRegex(@"^[\p{L}\p{N}]{1,20}$")]
+    private static partial Regex PlainMark();
 
     // Neue Fußnoten
 
@@ -367,7 +362,7 @@ internal sealed partial class Notes(WordEditor editor)
     {
         if (Find(_parts, mark) is not var (part, note, kind))
         {
-            var all = All(_parts);
+            var all = _parts.NoteMarks.Entries.ConvertAll(entry => entry.Mark);
             throw new DocumentException($"{place}: the document has no note '{mark}'. "
                 + (all.Count == 0 ? "It has no footnotes or endnotes." : $"Its notes are {string.Join(", ", all.Take(60))}, as read_docx shows them: [^2] is '2', [^e3] is 'e3'."));
         }

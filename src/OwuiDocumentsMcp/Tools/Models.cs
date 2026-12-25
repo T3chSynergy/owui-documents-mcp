@@ -38,7 +38,7 @@ internal sealed class ShapeAddInput
     [Description("Mermaid or SVG code, drawn as a picture")]
     public string? Diagram { get; init; }
 
-    [Description("Distance from the left edge in cm. Without left and top it goes into an empty placeholder or the largest free area of the slide")]
+    [Description("Distance from the left edge in cm. Without left and top it goes into an empty placeholder or the largest free area of the slide, a text right below the table, chart or picture of the entry before it")]
     public double? Left { get; init; }
 
     [Description("In cm")]

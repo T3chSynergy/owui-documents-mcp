@@ -124,13 +124,17 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.All(Notes(edit.Tracked).Skip(1), note => Assert.All(note.Descendants(W + "r"), run => Assert.Equal(W + "ins", run.Parent!.Name)));
         Assert.Equal(Raw(Notes(Sample())), Raw(Notes(edit.Rejected)));
         Assert.Equal(Raw(Notes(edit.Direct)), Raw(Notes(edit.Accepted)));
+
+        // Das Modell liest die neue Fußnote als eingefügt, ohne den Abstand hinter ihrer Nummer.
+        var text = await server.ReadAsync("read_docx", new { file = server.OpenWebUi.Put("a", "markiert.docx", edit.Tracked) });
+        Assert.Contains("Der **Preis**[+[^2]+] gilt bis Jahresende.\n    [^2]: [+Ohne Umsatzsteuer.+]\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Existing_notes_get_new_text()
     {
         var edit = await WordEditTests.EditAsync(server, Sample(), """
-            {"change_footnotes": {"2": "Laut *Vertrag* vom 5. Mai, Abschnitt 2.", "[^e1]": "Siehe Anlage 3."}}
+            {"change_footnotes": {"1": "Laut *Vertrag* vom 5. Mai, Abschnitt 2.", "[^e1]": "Siehe Anlage 3."}}
             """);
         Assert.Null(edit.Answer["warnings"]);
         var note = Assert.Single(Notes(edit.Direct));
@@ -158,7 +162,7 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
     {
         var image = server.OpenWebUi.Put("a", "skizze.png", ServerFixture.Picture(100, 50));
         var edit = await WordEditTests.EditAsync(server, Sample(), """
-            {"change_footnotes": {"2": "Laut *Vertrag* vom 3. Mai, siehe ![Skizze](BILD) und [Seite 4](https://example.com/s)."}}
+            {"change_footnotes": {"1": "Laut *Vertrag* vom 3. Mai, siehe ![Skizze](BILD) und [Seite 4](https://example.com/s)."}}
             """.Replace("BILD", image, StringComparison.Ordinal));
         Assert.Null(edit.Answer["warnings"]);
 
@@ -171,10 +175,10 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
 
         // Das Modell liest die Note mit beidem, und derselbe Text ändert nichts.
         var file = server.OpenWebUi.Put("a", "neu.docx", edit.Direct);
-        var line = Regex.Match(await server.ReadAsync("read_docx", new { file }), @"^    \[\^2\]: (.*)$", RegexOptions.Multiline).Groups[1].Value;
+        var line = Regex.Match(await server.ReadAsync("read_docx", new { file }), @"^    \[\^1\]: (.*)$", RegexOptions.Multiline).Groups[1].Value;
         Assert.Matches(@"^Laut \*Vertrag\* vom 3\. Mai, siehe \[image: Skizze, [^\]]*\] und \[Seite 4\]\(https://example\.com/s\)\.$", line);
-        var (answer, same) = await server.CreateAsync("create_docx", new { filename = "x", template = file, change_footnotes = new Dictionary<string, string> { ["2"] = line } });
-        Assert.Contains("note 2 already has this text", answer["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        var (answer, same) = await server.CreateAsync("create_docx", new { filename = "x", template = file, change_footnotes = new Dictionary<string, string> { ["1"] = line } });
+        Assert.Contains("note 1 already has this text", answer["warnings"]!.ToJsonString(), StringComparison.Ordinal);
         Assert.Equal(Raw(Notes(edit.Direct)), Raw(Notes(same)));
     }
 
@@ -183,7 +187,7 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
     {
         // Unter dem Block steht der Text der Noten. Ändert das Modell eine dieser Zeilen, ändert sich die Note.
         var edit = await WordEditTests.EditAsync(server, Sample(), """
-            {"replace_blocks": [{"blocks": "1", "content": "[1] (Normal) Die Frist beträgt[^2] zehn Tage.[^e1]\n    [^2]: Laut *Vertrag* vom 3. Mai und **Nachtrag**.\n    [^e1]: Siehe Anlage 2."}]}
+            {"replace_blocks": [{"blocks": "1", "content": "[1] (Normal) Die Frist beträgt[^1] zehn Tage.[^e1]\n    [^1]: Laut *Vertrag* vom 3. Mai und **Nachtrag**.\n    [^e1]: Siehe Anlage 2."}]}
             """);
         Assert.Null(edit.Answer["warnings"]);
         Assert.Equal(Raw(Body(Sample()).Elements(W + "p")), Raw(Body(edit.Direct).Elements(W + "p")));
@@ -220,9 +224,9 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         original = package.Save();
         var file = server.OpenWebUi.Put("a", "vertrag.docx", original);
         var text = await server.ReadAsync("read_docx", new { file });
-        Assert.Contains("[1] (Normal) Die Frist beträgt[^2] zehn Tage.[^e1]\n    [^2]: Laut *Vertrag* vom 3. Mai.\n    [^e1]: Siehe Anlage 2.\n[2]", text, StringComparison.Ordinal);
-        Assert.Contains("| Zelle[^3] |\n    [^3]: Erste Zeile [^9]: mit Zeichen<br>Zweite Zeile\n[5]", text, StringComparison.Ordinal);
-        Assert.Contains("[6] (Normal) Zahlen[^4][chart: Umsatz, 10.0 × 5.0 cm]\n    [^4]: Vorläufige Zahlen\n    ⟦data of the column chart 'Umsatz'\n      categories: Q1, Q2\n      2025: 1, 2⟧", text, StringComparison.Ordinal);
+        Assert.Contains("[1] (Normal) Die Frist beträgt[^1] zehn Tage.[^e1]\n    [^1]: Laut *Vertrag* vom 3. Mai.\n    [^e1]: Siehe Anlage 2.\n[2]", text, StringComparison.Ordinal);
+        Assert.Contains("| Zelle[^2] |\n    [^2]: Erste Zeile [^9]: mit Zeichen<br>Zweite Zeile\n[5]", text, StringComparison.Ordinal);
+        Assert.Contains("[6] (Normal) Zahlen[^3][chart: Umsatz, 10.0 × 5.0 cm]\n    [^3]: Vorläufige Zahlen\n    ⟦data of the column chart 'Umsatz'\n      categories: Q1, Q2\n      2025: 1, 2⟧", text, StringComparison.Ordinal);
         var blocks = Regex.Matches(text, @"^\[(\d+)\] \([^)]*\)[ \n](.*?)(?=\n\[\d+\] |\z)", RegexOptions.Singleline | RegexOptions.Multiline);
         Assert.Equal(6, blocks.Count);
         foreach (var block in blocks.Cast<Match>())
@@ -380,7 +384,7 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
             """<w:p><w:r><w:t>Die Frist beträgt</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t xml:space="preserve"> zehn Tage.</w:t></w:r></w:p><w:p><w:r><w:t>Leer</w:t></w:r><w:r><w:footnoteReference w:id="3"/></w:r></w:p>""",
             """<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Laut Vertrag</w:t></w:r></w:p></w:footnote><w:footnote w:id="3"><w:p><w:r><w:footnoteRef/></w:r></w:p></w:footnote>""");
         var edit = await WordEditTests.EditAsync(server, original, """
-            {"replace_blocks": [{"blocks": "1", "content": "Die Frist beträgt zehn Tage.[^2]\n\n[^2]: Laut Vertrag und Gesetz"}], "change_footnotes": {"3": "Jetzt mit **Text**"}}
+            {"replace_blocks": [{"blocks": "1", "content": "Die Frist beträgt zehn Tage.[^1]\n\n[^1]: Laut Vertrag und Gesetz"}], "change_footnotes": {"2": "Jetzt mit **Text**"}}
             """);
         Assert.Null(edit.Answer["warnings"]);
         var first = Body(edit.Direct).Elements(W + "p").First();
@@ -460,12 +464,123 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Equal("""["fehlt"]""", answer["text_not_found"]!.ToJsonString());
     }
 
+    /// <summary>
+    /// Ein Dokument, dessen Kennungen nicht der Reihenfolge im Text folgen. So sieht eine Datei aus, in die später etwas
+    /// eingefügt wurde oder die ein anderes Programm als Word geschrieben hat.
+    /// </summary>
+    private static byte[] Shuffled()
+    {
+        static string Note(int id, string text, string kind = "footnote") =>
+            $"<w:{kind} w:id=\"{id}\"><w:p><w:r><w:{kind}Ref/></w:r><w:r><w:t xml:space=\"preserve\"> {text}</w:t></w:r></w:p></w:{kind}>";
+
+        return WithNotes(
+            """
+            <w:p><w:r><w:t>Erstens</w:t></w:r><w:r><w:footnoteReference w:id="7"/></w:r></w:p>
+            <w:p><w:r><w:t>Stern</w:t></w:r><w:r><w:footnoteReference w:customMarkFollows="1" w:id="9"/><w:t>*</w:t></w:r></w:p>
+            <w:p><w:del w:id="90" w:author="Eva" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>Gestrichen</w:delText></w:r><w:r><w:footnoteReference w:id="4"/></w:r></w:del><w:r><w:t>Bleibt</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Zweitens</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:endnoteReference w:id="5"/></w:r></w:p>
+            <w:p><w:r><w:t>Ende</w:t></w:r></w:p>
+            """,
+            Note(7, "Sieben") + Note(9, "Neun") + Note(4, "Vier") + Note(2, "Zwei"),
+            Note(5, "Fünf", "endnote"));
+    }
+
+    [Fact]
+    public async Task Notes_are_numbered_like_in_word()
+    {
+        // Die Person nennt eine Fußnote bei der Nummer, die Word anzeigt. Die zählt nach der Stelle im Text, nicht nach der Kennung.
+        var file = server.OpenWebUi.Put("a", "noten.docx", Shuffled());
+        var text = await server.ReadAsync("read_docx", new { file });
+        Assert.Contains("Erstens[^1]\n    [^1]: Sieben\n", text, StringComparison.Ordinal);
+        Assert.Contains("Zweitens[^2][^e1]\n    [^2]: Zwei\n    [^e1]: Fünf\n", text, StringComparison.Ordinal);
+
+        // Ein eigenes Zeichen wie der Stern zählt in Word nicht mit, und eine Fußnote in gelöschtem Text zeigt read_docx nicht.
+        Assert.Contains("Stern[^c1]*\n    [^c1]: Neun\n", text, StringComparison.Ordinal);
+        Assert.Contains("[-Gestrichen-]Bleibt\n[4]", text, StringComparison.Ordinal);
+        var overview = await server.ReadAsync("inspect_document", new { file });
+        Assert.Contains("Footnotes:\n  [^1] Sieben\n  [^c1] Neun\n  [^2] Zwei\nEndnotes:\n  [^e1] Fünf\nNotes in deleted text [-…-]: 1.", overview, StringComparison.Ordinal);
+
+        var (answer, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template = file,
+            change_footnotes = new Dictionary<string, string> { ["2"] = "Zwei, geändert", ["c1"] = "Neun, geändert", ["e1"] = "Fünf, geändert" },
+        });
+        Assert.Null(answer["warnings"]);
+        Assert.Equal([" Sieben", " Neun, geändert", " Vier", " Zwei, geändert"], Notes(data).Select(Text));
+        Assert.Equal(" Fünf, geändert", Text(Assert.Single(Notes(data, "endnote"))));
+        Assert.DoesNotContain("is now", answer.ToJsonString(), StringComparison.Ordinal);
+        await server.RefuseAsync(
+            "create_docx", new { filename = "x", template = file, change_footnotes = new Dictionary<string, string> { ["7"] = "Neu" } }, "has no note '7'. Its notes are 1, c1, 2, e1");
+    }
+
+    [Fact]
+    public async Task Marks_mean_the_file_as_read()
+    {
+        // Ein Aufruf nimmt die erste Fußnote heraus und ändert die zweite. Deren Zeichen meint weiter die gelesene Datei.
+        var file = server.OpenWebUi.Put("a", "noten.docx", Shuffled());
+        var (answer, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template = file,
+            replace_blocks = new[]
+            {
+                new { blocks = "1", content = "Erstens" },
+                new { blocks = "4", content = "Zweitens[^2][^e1]\n    [^2]: Zwei, geändert" },
+            },
+        });
+        Assert.Equal([" Neun", " Vier", " Zwei, geändert"], Notes(data).Select(Text));
+        Assert.Contains("the new text leaves out [^1]", Assert.Single(answer["warnings"]!.AsArray())!.ToString(), StringComparison.Ordinal);
+
+        // In der neuen Datei ist sie die erste. Das sagt die Antwort, damit der nächste Aufruf nicht die falsche trifft.
+        Assert.Contains("[^2] is now [^1]. Read the new file", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+        var result = server.OpenWebUi.Put("a", "neu.docx", data);
+        Assert.Contains("Zweitens[^1][^e1]\n    [^1]: Zwei, geändert\n    [^e1]: Fünf\n", await server.ReadAsync("read_docx", new { file = result }), StringComparison.Ordinal);
+
+        // Eine neue Fußnote am Anfang schiebt die anderen weiter. Das eigene Zeichen und die Endnote bleiben, wie sie sind.
+        (answer, data) = await server.CreateAsync("create_docx", new
+        {
+            filename = "x",
+            template = file,
+            insert = new[] { new { after_block = 0, content = "Vorweg.[^1]\n\n[^1]: Ganz neu" } },
+            change_footnotes = new Dictionary<string, string> { ["1"] = "Sieben, geändert" },
+        });
+        Assert.Contains("[^1] is now [^2], [^2] is now [^3]. New: [^1]. Read the new file", answer["notes"]!.ToJsonString(), StringComparison.Ordinal);
+        result = server.OpenWebUi.Put("a", "neu.docx", data);
+        var text = await server.ReadAsync("read_docx", new { file = result });
+        Assert.Contains("Vorweg.[^1]\n    [^1]: Ganz neu\n", text, StringComparison.Ordinal);
+        Assert.Contains("Erstens[^2]\n    [^2]: Sieben, geändert\n", text, StringComparison.Ordinal);
+        Assert.Contains("Stern[^c1]*", text, StringComparison.Ordinal);
+        Assert.Contains("Zweitens[^3][^e1]", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_note_under_another_number_is_kept()
+    {
+        // Das Modell hat die Nummern einer älteren Fassung im Kopf oder zählt selbst weiter. Gemeint ist trotzdem die Note, die da steht.
+        var edit = await WordEditTests.EditAsync(server, Sample(), """
+            {"replace_blocks": [{"blocks": "1", "content": "Die Frist beträgt[^2] vierzehn Tage.[^e1]"}]}
+            """);
+        Assert.Contains("Block 1: [^2] was taken as the note [^1]", Assert.Single(edit.Answer["warnings"]!.AsArray())!.ToString(), StringComparison.Ordinal);
+        var first = Body(edit.Direct).Elements(W + "p").First();
+        Assert.Equal("Die Frist beträgt vierzehn Tage.", Text(first));
+        Assert.Equal("2", first.Descendants(W + "footnoteReference").Single().Get(W + "id"));
+        Assert.Equal(Raw(Notes(Sample())), Raw(Notes(edit.Direct)));
+
+        // Steht ein eigener Text dabei, ist es eine neue Fußnote, und die alte fällt weg. Auch das erfährt das Modell.
+        edit = await WordEditTests.EditAsync(server, Sample(), """
+            {"replace_blocks": [{"blocks": "1", "content": "Die Frist beträgt[^2] vierzehn Tage.[^e1]\n\n[^2]: Laut Nachtrag."}]}
+            """);
+        Assert.Contains("the new text leaves out [^1]", Assert.Single(edit.Answer["warnings"]!.AsArray())!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(" Laut Nachtrag.", Text(Assert.Single(Notes(edit.Direct))));
+    }
+
     [Fact]
     public async Task Mistakes_with_notes_are_explained()
     {
         var template = server.OpenWebUi.Put("a", "vertrag.docx", Sample());
-        await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["7"] = "Neu" } }, "the document has no note '7'. Its notes are 2, e1");
-        await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["2"] = " " } }, "leave its [^2] out of the block");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["7"] = "Neu" } }, "the document has no note '7'. Its notes are 1, e1");
+        await server.RefuseAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["1"] = " " } }, "leave its [^1] out of the block");
         await server.RefuseAsync("create_docx", new { filename = "x", change_footnotes = new Dictionary<string, string> { ["2"] = "Neu" } }, "need a `template`");
 
         // Ein Verweis ohne Text bleibt Text, und ein Text ohne Verweis fällt weg. Beides erfährt das Modell.
@@ -477,8 +592,8 @@ public sealed class WordNoteTests(ServerFixture server) : IClassFixture<ServerFi
         Assert.Contains("The footnote text for [^2] was left out", warnings, StringComparison.Ordinal);
 
         // Derselbe Text wie bisher ändert nichts.
-        (answer, data) = await server.CreateAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["2"] = "[^2]: Laut *Vertrag* vom 3. Mai." } });
-        Assert.Contains("note 2 already has this text", answer["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        (answer, data) = await server.CreateAsync("create_docx", new { filename = "x", template, change_footnotes = new Dictionary<string, string> { ["1"] = "[^1]: Laut *Vertrag* vom 3. Mai." } });
+        Assert.Contains("note 1 already has this text", answer["warnings"]!.ToJsonString(), StringComparison.Ordinal);
         Assert.Equal(Raw(Notes(Sample())), Raw(Notes(data)));
     }
 }

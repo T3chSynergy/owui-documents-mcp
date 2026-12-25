@@ -59,7 +59,7 @@ internal sealed partial class PictureChanges(WordEditor editor)
     {
         var paragraph = run.Ancestors(W + "p").First();
         var isAlone = paragraph.Parent == editor.Parts.Body
-            && new ParagraphText(_package, editor.Parts.Main, paragraph).Units.All(unit => unit.Run == run || string.IsNullOrWhiteSpace(unit.Text));
+            && new ParagraphText(_package, editor.Parts.Main, paragraph, editor.Parts.NoteMarks).Units.All(unit => unit.Run == run || string.IsNullOrWhiteSpace(unit.Text));
         if (isAlone)
         {
             editor.Removal.Delete([paragraph]);

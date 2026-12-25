@@ -140,17 +140,20 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
 - **Fußnoten in Word:** Das Modell setzt neue Fußnoten und ändert den Text vorhandener Fuß- und Endnoten. Eine neue
   Fußnote besteht aus einem Absatz. Neue Endnoten legt es nicht an. In Kopf- und Fußzeilen und in Textfeldern gibt es
   keine Fußnoten, das ist in Word auch so. Enthält eine vorhandene Fußnote eine Tabelle, ändert das Modell darin nur
-  einzelne Wörter.
+  einzelne Wörter. Das Modell sieht die Fußnoten mit der Nummer, die Word anzeigt, und zählt dafür durch das ganze
+  Dokument. Beginnt Word die Zählung auf jeder Seite oder in jedem Abschnitt neu, oder steht eine Fußnote in Text, der
+  als gelöscht markiert ist, weichen die Nummern ab. Dann nennt man dem Modell besser die Stelle im Text.
 - **Word bearbeiten:** Kopf- und Fußzeilen ändert das Modell nur über Platzhalter und das Ersetzen von Wörtern.
   Seitenränder, Hoch- und Querformat und die Formatvorlagen selbst bleiben, wie sie sind. Bekommt eine Tabelle eine
   Spalte mehr oder weniger, baut der Server sie neu. Ihre Formatvorlage bleibt, eigene Rahmen, Farben und
   Spaltenbreiten gehen verloren. Neue Diagramme kommen in Word als Bild.
 - **Neues auf vorhandenen Folien:** Das Modell setzt Textfelder, Tabellen, Diagramme, Bilder und Schaubilder auf eine
-  vorhandene Folie. Nennt es keine Stelle, nimmt der Server einen leeren Platzhalter oder die größte freie Fläche. Er
-  misst dafür, was auf der Folie zu sehen ist, und rechnet bei Text einen Zuschlag ein, weil Schriften auf anderen
-  Rechnern breiter laufen können. Ist nichts frei, lehnt er ab, statt etwas zu überdecken. Das Modell nennt dann eine
-  Stelle, schafft Platz oder legt eine neue Folie an. Andere Formen wie Pfeile oder Rechtecke und neue SmartArt legt es
-  nicht an. Auf Folien, die erst im selben Aufruf entstehen, ergänzt es nichts.
+  vorhandene Folie. Nennt es keine Stelle, nimmt der Server einen leeren Platzhalter oder die größte freie Fläche. Ein
+  Text, der im selben Aufruf auf ein Diagramm, eine Tabelle oder ein Bild folgt, kommt direkt darunter, etwa als
+  Quellenangabe. Der Server misst dafür, was auf der Folie zu sehen ist, und rechnet bei Text einen Zuschlag ein, weil
+  Schriften auf anderen Rechnern breiter laufen können. Ist nichts frei, lehnt er ab, statt etwas zu überdecken. Das
+  Modell nennt dann eine Stelle, schafft Platz oder legt eine neue Folie an. Andere Formen wie Pfeile oder Rechtecke und
+  neue SmartArt legt es nicht an. Auf Folien, die erst im selben Aufruf entstehen, ergänzt es nichts.
 - **PowerPoint bearbeiten:** Farben und Füllungen von Formen und das Layout einer vorhandenen Folie ändert das Modell
   nicht, Notizen nur über das Ersetzen von Wörtern.
 - **Excel gestalten:** Es gibt Zahlenformate, Spaltenbreiten und sechs feste Formate wie Kopfzeile oder Summe. Freie

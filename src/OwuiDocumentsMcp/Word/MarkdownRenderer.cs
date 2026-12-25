@@ -122,7 +122,7 @@ internal sealed partial class MarkdownRenderer(
             _noteTexts.TryAdd(mark, text);
         }
 
-        var open = Notes.Reference().Matches(rest).Select(match => match.Groups[1].Value).Where(mark => !_noteTexts.ContainsKey(mark) && PlainMark().IsMatch(mark)).Distinct().ToList();
+        var open = Notes.Reference().Matches(rest).Select(match => match.Groups[1].Value).Where(mark => !_noteTexts.ContainsKey(mark) && Notes.IsPlain(mark)).Distinct().ToList();
         if (found.Count > 0 && !isPossible)
         {
             editor.Warnings.Add("Footnotes are only possible in the body of the document, not in headers, footers or text boxes. There the text stays as it was written.");
@@ -131,7 +131,7 @@ internal sealed partial class MarkdownRenderer(
 
         if (open.Count > 0 && isPossible)
         {
-            editor.Warnings.Add($"{Marks(open)} stays plain text, because it has no footnote text. A new footnote needs both in the same content: [^{open[0]}] in the text and a line '[^{open[0]}]: text of the footnote'.");
+            editor.Warnings.Add($"{Marks(open)} stays plain text, because it has no footnote text. A new footnote needs both in the same content: [^{open[0]}] in the text and a line '[^{open[0]}]: text of the footnote'. An existing one keeps the mark that read_docx shows.");
         }
 
         return Notes.Reference().Replace(rest, match =>
@@ -155,9 +155,6 @@ internal sealed partial class MarkdownRenderer(
     [GeneratedRegex("⸢([\uE400-\uE7FF])⸣")]
     private static partial Regex NoteMark();
 
-    /// <summary>Zeichen, wie Modelle sie für Fußnoten wählen. Anderes in "[^…]" ist eher eine Zeichenklasse aus einem regulären Ausdruck.</summary>
-    [GeneratedRegex(@"^[\p{L}\p{N}]{1,20}$")]
-    private static partial Regex PlainMark();
 
     /// <summary>Ein einzelner Absatz, in dem nur Auszeichnungen wie **fett** gelten, etwa für eine Tabellenzelle.</summary>
     public XElement Line(string text)

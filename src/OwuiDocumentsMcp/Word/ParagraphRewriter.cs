@@ -21,7 +21,7 @@ internal sealed class ParagraphRewriter(WordEditor editor, IReadOnlyList<Keepsak
     private readonly string _part = part ?? editor.Parts.Main;
     private readonly List<string> _shown = [.. keepsakes.Select(keepsake => keepsake.Shown)];
 
-    public ParagraphText Read(XElement paragraph, bool isNew) => new(_parts.Package, _part, paragraph, isNew ? _shown : null);
+    public ParagraphText Read(XElement paragraph, bool isNew) => new(_parts.Package, _part, paragraph, _parts.NoteMarks, isNew ? _shown : null);
 
     /// <summary>Wie oft jedes Wort in einem Absatz oder einer Tabelle vorkommt.</summary>
     public Dictionary<string, int> Words(XElement block, bool isNew) =>

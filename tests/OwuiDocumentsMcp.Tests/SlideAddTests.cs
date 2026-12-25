@@ -364,6 +364,63 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Fact]
+    public async Task A_note_after_a_chart_stands_below_it()
+    {
+        // Links stehen drei kurze Zeilen, das Diagramm kommt daneben. Die größte freie Fläche danach liegt unter dem Text,
+        // die Quellenangabe gehört aber unter das Diagramm.
+        var deck = SlideTests.Deck(Title("Zeitplan") + Body("Pilot im Februar", "Schulung im März", "Start im April"));
+        var (result, answer) = await EditAsync(Put(deck), """
+            {"add_shapes": [{"slide": 1, "chart": CHART}, {"slide": 1, "text": "Quelle: Projektplan", "font_size": 11}, {"slide": 1, "text": "Stand: Dezember", "font_size": 11}]}
+            """.Replace("CHART", Chart));
+        Assert.Null(answer["warnings"]);
+        var boxes = Added(answer).ConvertAll(entry => BoxOf(result, 1, NameIn(entry)));
+        var (chart, note, second) = (boxes[0], boxes[1], boxes[2]);
+        Assert.True(chart.Left > 6 * Cm, chart.ToString());
+        Assert.Equal(chart.Left, note.Left);
+        Assert.InRange(note.Top - (chart.Top + chart.Height), 0, Cm);
+
+        // Ein zweiter Text kommt darunter, und alles bleibt über dem unteren Rand.
+        Assert.Equal(chart.Left, second.Left);
+        Assert.InRange(second.Top - (note.Top + note.Height), 0, Cm);
+        Assert.True(second.Top + second.Height <= result.Height - Cm, second.ToString());
+    }
+
+    [Fact]
+    public async Task A_picture_alone_stands_in_the_middle()
+    {
+        // Unter dem Titel ist alles frei. Ein flaches Bild hängt dann nicht oben, sondern steht in der Mitte der Fläche.
+        var deck = SlideTests.Deck(Title("Ablauf"));
+        var title = deck.Position(Find(deck, 1, "Titel"), deck.LayoutOf(deck.Slides[0])!);
+        var (result, answer) = await EditAsync(Put(deck), """{"add_shapes": [{"slide": 1, "image": "BILD"}]}""".Replace("BILD", Upload(1200, 200)));
+        Assert.Null(answer["warnings"]);
+        var box = BoxOf(result, 1, NameIn(Added(answer)[0]));
+        var (above, below) = (box.Top - (title.Top + title.Height), result.Height - (box.Top + box.Height));
+        Assert.True(above > 2 * Cm, box.ToString());
+        Assert.InRange(below - above, 0, 3 * Cm);
+        Assert.InRange((box.Left + (box.Width / 2.0)) / result.Width, 0.45, 0.55);
+    }
+
+    [Fact]
+    public async Task A_table_says_how_much_height_it_needs()
+    {
+        // Die Zeilen sind mindestens so hoch wie ihr Text. Reicht die genannte Höhe nicht, nennt die Antwort die nötige.
+        var template = Put(SlideTests.Deck(Title("Bewertung")));
+        const string Call = """
+            {"add_shapes": [{"slide": 1, "table": [["Risiko", "Bewertung"], ["Altdaten", "hoch"], ["Schulungen", "mittel"], ["Rechte", "mittel"]], "left": 2, "top": 6, "width": 14, "height": HEIGHT}]}
+            """;
+        var (_, answer) = await EditAsync(template, Call.Replace("HEIGHT", "2", StringComparison.Ordinal));
+        Assert.Matches(
+            """^Slide 1: "Table \d+" needs \d\.\d cm of height for its text at 14 pt\. Its frame is 2\.0 cm high, so it reaches \d\.\d cm lower\. Pass a smaller font_size or more height\.$""",
+            Assert.Single(answer["warnings"]!.AsArray())!.ToString());
+
+        // Mit mehr Höhe oder kleinerer Schrift passt sie.
+        (_, answer) = await EditAsync(template, Call.Replace("HEIGHT", "4", StringComparison.Ordinal));
+        Assert.Null(answer["warnings"]);
+        (_, answer) = await EditAsync(template, Call.Replace("HEIGHT", "2, \"font_size\": 6", StringComparison.Ordinal));
+        Assert.Null(answer["warnings"]);
+    }
+
+    [Fact]
     public async Task Slide_numbers_mean_the_template()
     {
         var deck = SlideTests.Deck(Title("A"), Title("B"), Title("C"));

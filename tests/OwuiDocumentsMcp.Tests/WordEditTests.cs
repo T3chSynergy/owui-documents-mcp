@@ -179,7 +179,7 @@ public sealed class WordEditTests(ServerFixture server) : IClassFixture<ServerFi
         var (body, _) = await EditAsync(original, """
             {
               "replace_blocks": [
-                {"blocks": "1", "content": "Die neue Frist beträgt[^2] vierzehn Tage."},
+                {"blocks": "1", "content": "Die neue Frist beträgt[^1] vierzehn Tage."},
                 {"blocks": "4", "content": "| Übersicht | < |\n|---|---|\n| Nord | eins |\n| ^ | drei |"}
               ],
               "delete_blocks": "2"

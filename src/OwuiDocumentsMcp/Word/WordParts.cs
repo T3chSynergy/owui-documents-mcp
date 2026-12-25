@@ -18,6 +18,7 @@ internal sealed class WordParts
         Main = package.MainPart()!;
         Body = package.Tree(Main).Element(Ns.W + "body") ?? throw new DocumentException("The Word document has no content.");
         Styles = new WordStyles(Part("styles"));
+        NoteMarks = new NoteMarks(Body);
     }
 
     public Package Package { get; }
@@ -27,6 +28,9 @@ internal sealed class WordParts
     public XElement Body { get; }
 
     public WordStyles Styles { get; }
+
+    /// <summary>Die Zeichen der Fuß- und Endnoten, wie die geladene Datei sie hat.</summary>
+    public NoteMarks NoteMarks { get; }
 
     private int? _marks;
     private XElement? _numbering;

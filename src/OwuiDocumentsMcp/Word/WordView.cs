@@ -159,16 +159,22 @@ internal sealed class WordView
             lines.Add("Track Changes is switched on, so new changes should be tracked too.");
         }
 
-        foreach (var (title, kind, mark) in new[] { ("Footnotes", "footnotes", ""), ("Endnotes", "endnotes", "e") })
+        // Die Noten stehen da in der Reihenfolge des Textes und mit der Nummer, die Word ihnen gibt.
+        foreach (var (title, kind) in new[] { ("Footnotes", "footnote"), ("Endnotes", "endnote") })
         {
-            var notes = _parts.Part(kind)?.Elements()
-                .Where(node => node.Get(W + "type") is not ("separator" or "continuationSeparator" or "continuationNotice"))
-                .Select(node => $"  [^{mark}{node.Get(W + "id")}] {Joined(node)}").ToList() ?? [];
+            var notes = _parts.NoteMarks.Entries.Where(entry => entry.Kind == kind).Select(entry => (entry.Mark, Found: Notes.Find(_parts, entry.Mark)))
+                .Where(entry => entry.Found is not null).Select(entry => $"  [^{entry.Mark}] {Joined(entry.Found!.Value.Note)}").ToList();
             if (notes.Count > 0)
             {
                 lines.Add($"{title}:");
                 lines.AddRange(notes);
             }
+        }
+
+        if (_parts.NoteMarks.Hidden > 0)
+        {
+            lines.Add($"Notes in deleted text [-…-]: {_parts.NoteMarks.Hidden}. They have no mark here. Word counts them until the deletion is accepted, "
+                + "so the numbers the user sees can be higher than the marks.");
         }
     }
 
@@ -250,5 +256,5 @@ internal sealed class WordView
     private string ListInfo(XElement paragraph) =>
         _parts.ListOf(paragraph) is var (isOrdered, level) ? $", {(isOrdered ? "numbered" : "bullet")} level {level + 1}" : "";
 
-    private string Text(XElement paragraph, string part) => new ParagraphReader(_file.Package, part).Read(paragraph);
+    private string Text(XElement paragraph, string part) => new ParagraphReader(_file.Package, part, _parts.NoteMarks).Read(paragraph);
 }

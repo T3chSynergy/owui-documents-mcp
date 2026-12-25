@@ -36,16 +36,18 @@ internal sealed partial class ParagraphText
 
     private readonly Package _package;
     private readonly string _part;
+    private readonly NoteMarks _notes;
     private readonly IReadOnlyList<string>? _kept;
     private readonly Dictionary<XElement, List<XElement>> _fields;
 
     /// <param name="package">Die Datei.</param>
     /// <param name="part">Teil des Pakets, in dem der Absatz steht.</param>
     /// <param name="paragraph">Der Absatz.</param>
+    /// <param name="notes">Die Zeichen der Fuß- und Endnoten.</param>
     /// <param name="kept">Feste Stücke, die im neuen Text als Zeichen ab <see cref="FirstMark"/> stehen.</param>
-    public ParagraphText(Package package, string part, XElement paragraph, IReadOnlyList<string>? kept = null)
+    public ParagraphText(Package package, string part, XElement paragraph, NoteMarks notes, IReadOnlyList<string>? kept = null)
     {
-        (_package, _part, _kept) = (package, part, kept);
+        (_package, _part, _notes, _kept) = (package, part, notes, kept);
         _fields = Fields(paragraph);
         Walk(paragraph, "");
         Tokens = Tokenize();
@@ -63,7 +65,7 @@ internal sealed partial class ParagraphText
 
     /// <summary>Die Darstellung eines festen Stücks in read_docx.</summary>
     private string Shown(params XElement[] nodes) =>
-        new ParagraphReader(_package, _part).Read(new XElement(W + "p", nodes.Select(node => new XElement(node))));
+        new ParagraphReader(_package, _part, _notes).Read(new XElement(W + "p", nodes.Select(node => new XElement(node))));
 
     /// <summary>Felder, die in diesem Absatz beginnen und enden, mit ihren Textabschnitten.</summary>
     private static Dictionary<XElement, List<XElement>> Fields(XElement paragraph)

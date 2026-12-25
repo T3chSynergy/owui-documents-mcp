@@ -150,7 +150,9 @@ internal static class Arguments
 
         if (value.ValueKind != JsonValueKind.Object)
         {
-            throw Problem(path, "expected an object");
+            // Kleine Modelle schicken Einträge mit Namen gern als Liste, etwa [{"name": "2025", "values": [1, 2]}].
+            var isMap = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>);
+            throw Problem(path, isMap && value.ValueKind == JsonValueKind.Array ? "expected an object with the names as keys, such as {\"name\": …}, not a list" : "expected an object");
         }
 
         var fields = value.EnumerateObject().Select(field => (Name: Xml.Clean(field.Name), field.Value));

@@ -6,7 +6,7 @@ using OwuiDocumentsMcp.Office;
 namespace OwuiDocumentsMcp.Word;
 
 /// <summary>Text eines Absatzes, in dem Formate, Links, Felder, Notizen, Bilder und Änderungen markiert sind.</summary>
-internal sealed class ParagraphReader(Package package, string part)
+internal sealed class ParagraphReader(Package package, string part, NoteMarks notes)
 {
     private const double EmuPerCm = 360_000;
 
@@ -155,11 +155,8 @@ internal sealed class ParagraphReader(Package package, string part)
                 case "instrText":
                     Emit(child.Value);
                     break;
-                case "footnoteReference":
-                    Emit($"[^{child.Get(W + "id")}]");
-                    break;
-                case "endnoteReference":
-                    Emit($"[^e{child.Get(W + "id")}]");
+                case "footnoteReference" or "endnoteReference":
+                    Emit($"[^{notes.Of(child)}]");
                     break;
                 case "ruby":
                     Emit($"{RubyText(child, "rubyBase")}({RubyText(child, "rt")})");

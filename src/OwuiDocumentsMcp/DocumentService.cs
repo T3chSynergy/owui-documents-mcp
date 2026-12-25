@@ -377,6 +377,11 @@ internal static class DocumentService
         review.Report(notes, editor.Warnings);
         editor.Removal.CleanUp(review.HasRemovedText);
         editor.Notes.CleanUp();
+        if (editor.Parts.NoteMarks.Moved(editor.Parts.Body) is { } moved)
+        {
+            notes.Add(moved);
+        }
+
         if (source is not null && (hasContent || changesBlocks || review.HasResolved) && editor.RefreshFields())
         {
             notes.Add("Word asks on opening whether to update the fields. Tell the user to confirm, so that the table of contents and cross-references match the new text.");

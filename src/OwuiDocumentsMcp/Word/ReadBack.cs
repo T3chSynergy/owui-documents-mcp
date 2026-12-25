@@ -16,6 +16,7 @@ internal sealed partial class ReadBack
     private readonly List<XElement> _old;
     private readonly List<string> _texts = [];
     private readonly bool _isBody;
+    private readonly NoteMarks _marks;
 
     /// <param name="parts">Das Dokument.</param>
     /// <param name="old">Die alten Blöcke, oder die Zelle oder Note, deren Text ersetzt wird.</param>
@@ -24,13 +25,14 @@ internal sealed partial class ReadBack
     {
         _old = old;
         _isBody = part is null;
+        _marks = parts.NoteMarks;
         // Tabellen in Tabellen bleiben im Ganzen.
         var nested = old.SelectMany(block => block.Descendants(W + "tbl")).ToHashSet();
         var reader = new TableReader(parts);
         Keepsakes.AddRange(nested.Where(table => !table.Ancestors(W + "tbl").Any(nested.Contains)).Select(table => new Keepsake(reader.Nested(table), [table])));
         foreach (var paragraph in old.SelectMany(block => block.DescendantsAndSelf(W + "p")).Where(paragraph => !paragraph.Ancestors().Any(outer => outer.Name == W + "txbxContent" || nested.Contains(outer))))
         {
-            var units = new ParagraphText(parts.Package, part ?? parts.Main, paragraph).Units;
+            var units = new ParagraphText(parts.Package, part ?? parts.Main, paragraph, parts.NoteMarks).Units;
             _texts.Add(string.Concat(units.Select(unit => unit.IsFixed ? " " : unit.Text)));
             Keepsakes.AddRange(units.Where(unit => unit.IsFixed && unit.Text.Length > 0).Select(unit =>
                 new Keepsake(unit.Text, unit.Node.Parent!.Name == W + "r"
@@ -62,11 +64,33 @@ internal sealed partial class ReadBack
         }
 
         // Die Zeilen zu neuen Fußnoten kommen erst danach wieder dazu. Was darin steht, ist neuer Text und nennt nichts Altes.
-        var marks = _old.SelectMany(Word.Notes.References).Select(Word.Notes.MarkOf).ToHashSet();
+        var marks = _old.SelectMany(NoteMarks.References).Select(_marks.Of).Distinct().ToList();
         var fresh = new List<(string Mark, string Text)>();
-        text = Word.Notes.TakeLines(text, mark => marks.Contains(mark), Notes);
-        text = Escape(Mark(Word.Notes.TakeLines(text, _ => true, fresh)));
+        text = Word.Notes.TakeLines(text, marks.Contains, Notes);
+        text = Escape(Mark(Rename(Word.Notes.TakeLines(text, _ => true, fresh), marks, fresh)));
         return fresh.Count == 0 ? text : $"{text}\n\n{string.Join('\n', fresh.Select(note => $"[^{note.Mark}]: {note.Text}"))}";
+    }
+
+    /// <summary>Zeichen, die das Modell anders geschrieben hat, als read_docx sie zeigt, und die Note, die damit gemeint war.</summary>
+    public List<(string Written, string Meant)> Renamed { get; } = [];
+
+    /// <summary>
+    /// Manche Modelle zählen die Fußnoten selbst weiter, wenn davor eine dazukommt, oder haben noch die Nummern einer
+    /// älteren Fassung im Kopf. Fehlen im neuen Text genau so viele alte Noten, wie er unbekannte Zeichen ohne eigenen Text
+    /// nennt, sind diese gemeint, in derselben Reihenfolge. Sonst ginge die Note verloren, und ihr Zeichen stünde als Text da.
+    /// </summary>
+    private string Rename(string text, List<string> marks, List<(string Mark, string Text)> fresh)
+    {
+        var used = Word.Notes.Reference().Matches(text).Select(match => match.Groups[1].Value).Distinct().ToList();
+        var lost = marks.Where(mark => !used.Contains(mark)).ToList();
+        var open = used.Where(mark => !marks.Contains(mark) && !fresh.Exists(note => note.Mark == mark) && Word.Notes.IsPlain(mark)).ToList();
+        if (lost.Count == 0 || lost.Count != open.Count)
+        {
+            return text;
+        }
+
+        Renamed.AddRange(open.Zip(lost));
+        return Word.Notes.Reference().Replace(text, match => open.IndexOf(match.Groups[1].Value) is var index and >= 0 ? $"[^{lost[index]}]" : match.Value);
     }
 
     /// <summary>Entfernt, was nur read_docx dazuschreibt: Blocknummern, Kommentare und Klammern um Änderungen.</summary>
@@ -167,6 +191,12 @@ internal sealed partial class ReadBack
 
     public void WarnAboutLosses(WordEditor editor, string place)
     {
+        if (Renamed.Count > 0)
+        {
+            editor.Warnings.Add($"{place}: {string.Join(", ", Renamed.Select(pair => $"[^{pair.Written}] was taken as the note [^{pair.Meant}]"))}, "
+                + "because the text has no other mark for it. Notes keep the mark that read_docx shows for the file. If you meant a new footnote, add a line with its text.");
+        }
+
         if (Lost.Count > 0)
         {
             editor.Warnings.Add($"{place}: the new text leaves out {string.Join(", ", Lost.Distinct().Take(10).Select(shown => shown.Length > 80 ? shown[..80] + "…" : shown))}. "

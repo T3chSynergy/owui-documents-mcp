@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using OwuiDocumentsMcp.Images;
 using OwuiDocumentsMcp.Office;
@@ -20,6 +21,12 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
     private readonly Presentation _deck = editor.Deck;
     private readonly SlidePainter _painter = new(editor.Deck);
 
+    /// <summary>
+    /// Je Folie der Vorlage der Streifen unter dem, was dieser Aufruf dort zuletzt hingesetzt hat. Ein Text, der darauf
+    /// folgt, kommt dorthin: So ist eine Quellenangabe unter einem Diagramm gemeint.
+    /// </summary>
+    private readonly Dictionary<int, Box> _below = [];
+
     private Package Package => _deck.Package;
 
     /// <summary>Die Folie wird in Kästchen dieser Größe geteilt, um freie Flächen zu finden.</summary>
@@ -36,7 +43,9 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
     /// <summary>Wohin das Neue kommt.</summary>
     /// <param name="Box">Lage und Größe.</param>
     /// <param name="Placeholder">Ein leerer Platzhalter, der den Inhalt aufnimmt oder dessen Platz er bekommt.</param>
-    private sealed record Place(Box Box, Shape? Placeholder = null);
+    /// <param name="Kept">Höhe des Streifens, der darunter für folgende Texte frei bleibt.</param>
+    /// <param name="IsBelow">Ob es der Streifen unter dem Element davor ist.</param>
+    private sealed record Place(Box Box, Shape? Placeholder = null, long Kept = 0, bool IsBelow = false);
 
     /// <param name="input">Was auf welche Folie kommt.</param>
     /// <param name="place">Die Stelle im Aufruf, für Meldungen.</param>
@@ -70,7 +79,9 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
         var taken = AllTaken(input.Slide);
         var smallest = Smallest(slide, input, kind);
         Place spot;
+        Place? room = null;
         Shape shape;
+        double? tableFont = null;
         switch (kind)
         {
             case "text":
@@ -89,17 +100,21 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
                 }
 
                 spot = Find(slide, input, kind, taken, place, smallest, following);
+                room = spot;
                 Clear(slide, spot);
-                editor.AddTable(slide, spot.Box, input.Table!);
+                editor.AddTable(slide, spot.Box, input.Table!, judgesSize: false);
                 shape = Newest(slide);
                 if (input.FontSize is { } size)
                 {
                     ShapeChanges.Resize(shape, size, place);
                 }
 
+                // Nur wer eine Höhe nennt, erfährt, dass sie nicht reicht. Sonst hat der Server den Rahmen selbst gewählt.
+                tableFont = input.Height is null ? null : input.FontSize ?? PresentationEditor.TableFontSize(input.Table!.Count);
                 break;
             case "chart":
                 spot = Find(slide, input, kind, taken, place, smallest, following);
+                room = spot;
                 if (input.Height is null && spot.Placeholder is null && input.Left is not null && input.Top is not null)
                 {
                     // Nur die Breite steht fest: ein Diagramm ist dann etwas breiter als hoch.
@@ -116,10 +131,11 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
                 // Ein kleines Schaubild soll nicht riesig werden, seine Schrift wäre es sonst auch.
                 var largest = isCode && !input.Diagram!.TrimStart().StartsWith('<') ? 2 : double.MaxValue;
                 spot = Find(slide, input, kind, taken, place, smallest, following);
+                room = spot;
                 if (spot.Placeholder is null)
                 {
                     var info = ImageInfo.Read(data);
-                    spot = spot with { Box = input.Left is not null && input.Top is not null ? Fitted(spot.Box, info, input, largest) : Settled(spot.Box, info, input, largest, Area(slide).Top) };
+                    spot = spot with { Box = input.Left is not null && input.Top is not null ? Fitted(spot.Box, info, input, largest) : Settled(spot.Box, info, input, largest, Area(slide)) };
                 }
 
                 Clear(slide, spot);
@@ -134,7 +150,8 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
         }
 
         var box = _deck.Position(shape, layout);
-        Warn(slide, input.Slide, shape, box, taken);
+        Remember(input.Slide, box, spot, room);
+        Warn(slide, input.Slide, shape, box, taken, tableFont);
         var role = (shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : PresentationView.Kind(shape))
             + string.Concat(Media.NamesIn(Package, part, shape.Node).Select(image => " " + image));
         var moved = number == input.Slide ? "" : $" (slide {input.Slide} of the template)";
@@ -241,29 +258,74 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
         if (left is null && top is null && width is null && height is null && Slot(slide, kind) is { } slot)
         {
             var whole = _deck.Position(slot, slide.Layout);
-            return new Place(kind == "text" ? whole : LeaveRoom(slide, whole, smallest, following), slot);
+            return kind == "text" ? new Place(whole, slot) : new Place(LeaveRoom(whole, smallest, following, out var rest), slot, rest);
+        }
+
+        if (kind == "text" && left is null && top is null && _below.TryGetValue(input.Slide, out var strip))
+        {
+            // Direkt unter dem, was der Aufruf davor auf die Folie gesetzt hat, wenn der Text dort hinpasst.
+            var wide = Math.Min(width ?? strip.Width, strip.Width);
+            var high = height ?? Needed(input, wide);
+            if (wide >= Math.Min(smallest.Width, strip.Width) && high + Gap <= strip.Height)
+            {
+                return new Place(new Box(strip.Left, strip.Top + Gap, wide, high), IsBelow: true);
+            }
         }
 
         // Über vorhandenen Inhalt legt der Server nichts von sich aus. Das entscheidet das Modell mit einer Stelle.
         var box = Free(Area(slide), taken, (width ?? smallest.Width, height ?? smallest.Height)) ?? throw new DocumentException(
             $"{place}: slide {input.Slide} has no free area of {Box.Cm(width ?? smallest.Width)} × {Box.Cm(height ?? smallest.Height)} cm for the {kind}. "
             + "Pass left, top, width and height for the place you want, make room with change_shapes in the same call, or put it on a new slide with `slides`.");
-        box = LeaveRoom(slide, box, (width ?? smallest.Width, height ?? smallest.Height), following);
-        return new Place(new Box(left ?? box.Left, top ?? box.Top, width ?? box.Width, height ?? box.Height));
+        box = LeaveRoom(box, (width ?? smallest.Width, height ?? smallest.Height), following, out var kept);
+        return new Place(new Box(left ?? box.Left, top ?? box.Top, width ?? box.Width, height ?? box.Height), Kept: top is null && height is null ? kept : 0);
+    }
+
+    /// <summary>So hoch wird ein Text in einem Feld dieser Breite mindestens.</summary>
+    private long Needed(ShapeAddInput input, long width) => Math.Max(_deck.Height / 25, TextHeight(SlideLine.Split(input.Text!), input.FontSize ?? 18, width));
+
+    /// <summary>Merkt sich den Streifen unter dem Neuen, oder was davon nach einem Text darin noch übrig ist.</summary>
+    /// <param name="number">Die Nummer der Folie in der Vorlage.</param>
+    /// <param name="box">Wo das Neue steht.</param>
+    /// <param name="spot">Die Stelle, die dafür gefunden wurde.</param>
+    /// <param name="room">Bei Tabellen, Diagrammen und Bildern die freie Fläche, in der es steht. Ein Bild füllt sie nicht immer aus.</param>
+    private void Remember(int number, Box box, Place spot, Place? room)
+    {
+        var bottom = box.Top + box.Height;
+        if (room is { Kept: > 0 })
+        {
+            // Mindestens so breit, wie ein Text sein soll, aber nicht über die freie Fläche hinaus.
+            var width = Math.Max(box.Width, Math.Min(_deck.Width / 6, room.Box.Left + room.Box.Width - box.Left));
+            _below[number] = new Box(box.Left, bottom, width, room.Box.Top + room.Box.Height + room.Kept - bottom);
+        }
+        else if (room is not null)
+        {
+            // Unter einer Tabelle, einem Diagramm oder Bild ohne eigenen Streifen ist nichts frei gehalten.
+            _below.Remove(number);
+        }
+        else if (spot.IsBelow && _below.TryGetValue(number, out var strip))
+        {
+            _below[number] = strip with { Top = bottom, Height = strip.Top + strip.Height - bottom };
+        }
     }
 
     /// <summary>
     /// Setzt derselbe Aufruf noch mehr auf die Folie, nimmt das Erste nicht den ganzen freien Platz: Unter ihm bleibt ein
     /// Streifen für jeden Text, etwa eine Quellenangabe, und mit Tabellen, Diagrammen und Bildern teilt es sich die Fläche.
     /// </summary>
-    private Box LeaveRoom(PresentationEditor.SlideState slide, Box box, (long Width, long Height) smallest, IReadOnlyList<ShapeAddInput> following)
+    /// <param name="box">Die freie Fläche.</param>
+    /// <param name="smallest">Kleiner soll das Erste nicht werden.</param>
+    /// <param name="following">Was derselbe Aufruf danach noch ohne Angabe einer Stelle auf diese Folie setzt.</param>
+    /// <param name="kept">Die Höhe des Streifens, der unter dem Ersten für die Texte frei bleibt.</param>
+    private Box LeaveRoom(Box box, (long Width, long Height) smallest, IReadOnlyList<ShapeAddInput> following, out long kept)
     {
         // Der Streifen besteht aus ganzen Kästchen, und eine Reihe davon geht für den Abstand zum Neuen verloren.
         var texts = following.Where(other => !string.IsNullOrWhiteSpace(other.Text)).ToList();
-        var strip = texts.Sum(other => (((Smallest(slide, other, "text").Height + Cell - 1) / Cell) + 1) * Cell);
-        if (box.Height - strip >= smallest.Height)
+        var strip = texts.Sum(other => (((Needed(other, box.Width) + Cell - 1) / Cell) + 1) * Cell);
+        kept = 0;
+        if (strip > 0 && box.Height - strip >= smallest.Height)
         {
             box = box with { Height = box.Height - strip };
+            kept = strip;
         }
 
         // Nebeneinander, wenn die Fläche breiter ist als hoch, sonst untereinander. Reicht es nicht für alle, dann für so viele wie möglich.
@@ -332,15 +394,17 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
 
     /// <summary>
     /// Die Lage eines Bildes auf einer freien Fläche: so groß, wie sie es erlaubt, und in der Breite mittig. Beginnt die
-    /// Fläche oben neben dem Inhalt der Folie, steht das Bild auf dessen Höhe, sonst in der Mitte.
+    /// Fläche oben neben dem Inhalt der Folie, steht das Bild auf dessen Höhe. Sonst steht es in der Mitte, auch wenn die
+    /// Fläche unter dem Titel ganz leer ist.
     /// </summary>
-    private static Box Settled(Box box, ImageInfo info, ShapeAddInput input, double largest, long areaTop)
+    private static Box Settled(Box box, ImageInfo info, ShapeAddInput input, double largest, Box area)
     {
         var scale = Math.Min(Math.Min(box.Width / (double)info.WidthEmu, box.Height / (double)info.HeightEmu), largest);
         var (width, height) = (Math.Max(1, (long)(info.WidthEmu * scale)), Math.Max(1, (long)(info.HeightEmu * scale)));
+        var isBeside = box.Top <= area.Top && box.Width < area.Width * 0.9;
         return new Box(
             input.Left is null ? box.Left + ((box.Width - width) / 2) : box.Left,
-            input.Top is null && box.Top > areaTop ? box.Top + ((box.Height - height) / 2) : box.Top,
+            input.Top is null && !isBeside ? box.Top + ((box.Height - height) / 2) : box.Top,
             width,
             height);
     }
@@ -449,11 +513,18 @@ internal sealed class ShapeAdditions(PresentationEditor editor) : IDisposable
     /// <param name="shape">Die neue Form.</param>
     /// <param name="frame">Ihr Rahmen.</param>
     /// <param name="taken">Was vorher auf der Folie zu sehen war.</param>
-    private void Warn(PresentationEditor.SlideState slide, int number, Shape shape, Box frame, List<Taken> taken)
+    private void Warn(PresentationEditor.SlideState slide, int number, Shape shape, Box frame, List<Taken> taken, double? tableFont)
     {
         // Was die Form bedeckt, ist nicht immer ihr Rahmen: Eine Tabelle wächst mit ihrem Text, und von einem Textfeld sieht man nur den Text.
         var seen = _painter.Measure(number).Where(entry => entry.Shape.Node == shape.Node).Select(entry => (Box?)entry.Area).FirstOrDefault();
         var box = seen ?? frame;
+        if (tableFont is { } points && box.Height - frame.Height > Math.Max(frame.Height / 10, _deck.Height / 50))
+        {
+            // Die Zeilen einer Tabelle sind mindestens so hoch wie ihr Text. Wie viel das ist, weiß das Modell sonst erst nach einem Blick auf das Bild.
+            editor.Warnings.Add(string.Create(CultureInfo.InvariantCulture, $"Slide {slide.Number}: \"{shape.Name}\" needs {Box.Cm(box.Height)} cm of height for its text at {points:0.#} pt. ")
+                + $"Its frame is {Box.Cm(frame.Height)} cm high, so it reaches {Box.Cm(box.Height - frame.Height)} cm lower. Pass a smaller font_size or more height.");
+        }
+
         var (right, bottom) = (Math.Max(frame.Left + frame.Width, box.Left + box.Width), Math.Max(frame.Top + frame.Height, box.Top + box.Height));
         var edge = (long)(EmuPerCm / 10);
         if (Math.Min(frame.Left, box.Left) < -edge || Math.Min(frame.Top, box.Top) < -edge || right > _deck.Width + edge || bottom > _deck.Height + edge)

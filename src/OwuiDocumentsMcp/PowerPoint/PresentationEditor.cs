@@ -691,7 +691,11 @@ internal sealed partial class PresentationEditor
             new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", content.Name.NamespaceName == A.NamespaceName ? A.NamespaceName.Replace("/main", "/table", StringComparison.Ordinal) : content.Name.NamespaceName), content))));
     }
 
-    internal void AddTable(SlideState slide, Box box, List<List<object?>> rows)
+    /// <param name="slide">Die Folie.</param>
+    /// <param name="box">Der Rahmen der Tabelle.</param>
+    /// <param name="rows">Die Zeilen, die erste ist die Kopfzeile.</param>
+    /// <param name="judgesSize">Ob eine Tabelle, die für ihren Rahmen zu viele Zeilen hat, eine Warnung auslöst. Auf einer vorhandenen Folie misst der Aufrufer selbst nach.</param>
+    internal void AddTable(SlideState slide, Box box, List<List<object?>> rows, bool judgesSize = true)
     {
         var columns = rows.Max(row => row.Count);
         if (columns == 0)
@@ -701,7 +705,7 @@ internal sealed partial class PresentationEditor
 
         var size = TableFontSize(rows.Count);
         var rowHeight = Math.Min(box.Height / rows.Count, 411_480);
-        if (TableHeight(rows.Count, size) > box.Height || columns > 10)
+        if (judgesSize && (TableHeight(rows.Count, size) > box.Height || columns > 10))
         {
             Warnings.Add($"Slide {slide.Number}: the table is large ({rows.Count} × {columns}). Consider splitting it.");
         }
