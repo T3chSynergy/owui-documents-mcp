@@ -12,7 +12,7 @@ namespace OwuiDocumentsMcp.Tests;
 
 /// <summary>
 /// Prüft einen laufenden Server zusammen mit einem echten, frisch gestarteten Open WebUI. Ohne die beiden Adressen
-/// OWUI_TEST_URL und MCP_TEST_URL wird der Test übersprungen. In der CI läuft der Server dafür im IIS.
+/// OWUI_TEST_URL und MCP_TEST_URL wird der Test übersprungen. In der CI läuft der Server dafür im IIS und als Container.
 /// </summary>
 public sealed class OpenWebUiTests
 {
@@ -87,7 +87,7 @@ public sealed class OpenWebUiTests
             Assert.Contains("No file", text, StringComparison.Ordinal);
         }
 
-        // Das Schaubild besteht nur aus Text. Ohne Schriften im App-Pool wäre es leer, und der Server würde es ablehnen.
+        // Das Schaubild besteht nur aus Text. Ohne Schriften auf dem Server wäre es leer, und der Server würde es ablehnen.
         const string Drawing = "```svg\n<svg viewBox=\"0 0 200 50\"><text y=\"40\" font-family=\"Arial\" font-size=\"40\">Größe</text></svg>\n```";
         (isError, text) = await CallAsync(admin, "create_docx", new { filename = "Brief", template = "Geschäftsbrief", content = $"Größe: **10 €**\n\n{Drawing}" });
         Assert.False(isError, text);
@@ -106,6 +106,8 @@ public sealed class OpenWebUiTests
         var slide = (BlobResourceContents)seen.Content.OfType<EmbeddedResourceBlock>().Single().Resource;
         using var bitmap = SKBitmap.Decode(slide.DecodedData.ToArray());
         Assert.InRange(bitmap.Pixels.Count(color => color != SKColors.White), 1000, 100_000);
+        // Die Schriften neuer Dateien gibt es auf dem Server, unter Linux als freie Schriften mit denselben Maßen.
+        Assert.DoesNotContain(seen.Content.OfType<TextContentBlock>(), block => block.Text.Contains("Fonts not installed", StringComparison.Ordinal));
 
         (isError, text) = await CallAsync("abgelaufen", "list_templates", new { });
         Assert.True(isError, text);

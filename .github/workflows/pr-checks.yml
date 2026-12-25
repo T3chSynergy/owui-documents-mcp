@@ -2,6 +2,7 @@
 # Die Prüfungen aus .pre-commit-config.yaml lassen sich lokal genauso ausführen.
 # Der Job "Windows (Probe-Installation)" installiert das Artefakt mit dem
 # Installationsskript im IIS und prüft es mit einem echten Open WebUI.
+# Der Job "Docker" baut das Image und prüft es neben dem Image von Open WebUI.
 name: PR-Checks
 
 on:
@@ -316,3 +317,79 @@ jobs:
           Get-WinEvent -FilterHashtable @{ LogName = 'Application' } -MaxEvents 200 -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -match 'owui|AspNetCore|\.NET Runtime|IIS' } |
             Format-List TimeCreated, ProviderName, LevelDisplayName, Message | Out-String -Width 200
+
+  docker:
+    # Wie in docs/installation-docker.md: Image bauen, mit dem Beispiel für Docker
+    # Compose neben dem Image von Open WebUI starten, dann derselbe Test wie im IIS.
+    name: Docker (Image, Probe mit Open WebUI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OWUI_VERSION: "0.14.3"
+      OWUI_TEST_URL: http://localhost:3000/
+      MCP_TEST_URL: http://owui-documents-mcp:8080/mcp
+      COMPOSE: deploy/docker/compose.yaml
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Image bauen
+        run: docker build -t owui-documents-mcp .
+
+      - name: Ohne Adresse von Open WebUI startet der Server nicht und sagt, was fehlt
+        run: |
+          if output=$(docker run --rm owui-documents-mcp 2>&1); then
+            echo "Der Server läuft ohne Documents__OpenWebUiUrl."
+            exit 1
+          fi
+          first=$(head -n 1 <<<"$output")
+          echo "$first"
+          [[ $first == *"Documents:OpenWebUiUrl fehlt"* ]]
+
+      - name: Mit Open WebUI starten (Beispiel für Docker Compose)
+        run: |
+          # Wie das Beispiel, aber mit fester Version von Open WebUI und ohne Modelle.
+          cat > "$RUNNER_TEMP/test.yaml" <<EOF
+          services:
+            open-webui:
+              image: ghcr.io/open-webui/open-webui:v$OWUI_VERSION
+              environment:
+                WEBUI_SECRET_KEY: nur-fuer-diesen-test
+                ENABLE_OLLAMA_API: "false"
+                ENABLE_OPENAI_API: "false"
+                OFFLINE_MODE: "true"
+                HF_HUB_OFFLINE: "1"
+          EOF
+          docker compose -f "$COMPOSE" -f "$RUNNER_TEMP/test.yaml" up -d --wait --wait-timeout 600
+
+      - name: Abnahme wie in der Anleitung
+        run: |
+          ready=$(docker compose -f "$COMPOSE" exec -T open-webui curl -s http://owui-documents-mcp:8080/health/ready)
+          echo "$ready"
+          jq -e --arg version "$OWUI_VERSION" \
+            '.status == "ok" and .openWebUi == $version and .templates == 3' <<<"$ready"
+          # Der Server läuft ohne Rechte von root, unter der Nummer aus der Anleitung.
+          user=$(docker compose -f "$COMPOSE" exec -T owui-documents-mcp id -u)
+          [[ $user == 1654 ]]
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Dokumente lesen und erstellen (Open WebUI und Container)
+        run: |
+          # Der Test spricht den Server unter demselben Namen an wie Open WebUI.
+          container=$(docker compose -f "$COMPOSE" ps -q owui-documents-mcp)
+          address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")
+          echo "$address owui-documents-mcp" | sudo tee -a /etc/hosts
+          dotnet test tests/OwuiDocumentsMcp.Tests -c Release --filter OpenWebUiTests \
+            --logger "console;verbosity=normal"
+
+      - name: Diagnose bei Fehlern
+        if: failure()
+        run: |
+          docker compose -f "$COMPOSE" ps -a
+          docker compose -f "$COMPOSE" logs --tail 80

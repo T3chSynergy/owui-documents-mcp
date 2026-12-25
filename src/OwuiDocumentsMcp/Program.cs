@@ -45,7 +45,7 @@ builder.Services.AddSingleton(services => new OpenWebUiClient(
     services.GetRequiredService<IMemoryCache>(),
     services.GetRequiredService<ILogger<OpenWebUiClient>>()));
 
-// Ohne Sitzungen im Server: Jede Anfrage trägt ihr eigenes Token, und ein Neustart des App-Pools stört niemanden.
+// Ohne Sitzungen im Server: Jede Anfrage trägt ihr eigenes Token, und ein Neustart des Servers stört niemanden.
 builder.Services.AddMcpServer().WithHttpTransport(options => options.Stateless = true);
 builder.Services.AddOptions<McpServerOptions>().Configure<DocumentTools>((options, tools) =>
 {

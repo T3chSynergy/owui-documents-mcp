@@ -9,6 +9,7 @@ using OwuiDocumentsMcp.Office;
 using SkiaSharp;
 using Svg;
 using Svg.Skia;
+using Svg.Skia.TypefaceProviders;
 
 namespace OwuiDocumentsMcp.Images;
 
@@ -49,6 +50,17 @@ internal static partial class SvgImage
         SvgDocument.ResolveExternalImages = ExternalType.None;
         SvgDocument.ResolveExternalElements = ExternalType.None;
         SvgDocument.ResolveExternalXmlEntites = ExternalType.None;
+    }
+
+    /// <summary>
+    /// Fragt die Schriftverwaltung des Systems. Unter Linux kennt sie für Arial, Calibri und andere Schriften von Office
+    /// freie Schriften mit denselben Maßen. Die Bibliothek nähme nur Schriften, die genau so heißen, und zeichnete Arial
+    /// dort mit Serifen.
+    /// </summary>
+    private sealed class SystemFonts : ITypefaceProvider
+    {
+        public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle) =>
+            SKFontManager.Default.MatchFamily(fontFamily, new SKFontStyle(fontWeight, fontWidth, fontStyle));
     }
 
     public static bool IsSvg(byte[] data) =>
@@ -230,6 +242,7 @@ internal static partial class SvgImage
     private static byte[]? Paint(XElement svg)
     {
         using var drawing = new SKSvg();
+        drawing.Settings.TypefaceProviders?.Insert(0, new SystemFonts());
         SKPicture? picture;
         try
         {

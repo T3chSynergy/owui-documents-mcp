@@ -48,7 +48,7 @@ internal sealed partial class TemplateStore(IOptions<DocumentsOptions> options, 
     {
         if (!Directory.Exists(Folder))
         {
-            Report(Folder, "der Ordner fehlt oder ist für den App-Pool nicht lesbar");
+            Report(Folder, "der Ordner fehlt oder ist für den Server nicht lesbar");
             return [];
         }
 

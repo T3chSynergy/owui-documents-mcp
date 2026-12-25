@@ -1,0 +1,35 @@
+# Beispiel: Open WebUI und owui-documents-mcp auf demselben Docker-Host.
+# Läuft Open WebUI schon mit Docker Compose, genügt der Dienst "owui-documents-mcp" in dessen Datei.
+# Anleitung: docs/installation-docker.md
+#
+# Open WebUI steht hier nur mit dem Nötigsten. Was es für den Betrieb braucht, etwa einen festen
+# WEBUI_SECRET_KEY, beschreibt dessen Anleitung: https://docs.openwebui.com/getting-started/quick-start
+
+name: open-webui
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    restart: unless-stopped
+    ports:
+      - "3000:8080"
+    volumes:
+      - open-webui:/app/backend/data
+
+  owui-documents-mcp:
+    # Baut das Image aus diesem Repository, falls es noch keines mit diesem Namen gibt.
+    build: ../..
+    image: owui-documents-mcp
+    restart: unless-stopped
+    # Eigene Vorlagen: einen Ordner "vorlagen" neben dieser Datei anlegen und die beiden Zeilen einschalten.
+    # Ohne sie gelten die Beispielvorlagen aus dem Image.
+    # volumes:
+    #   - ./vorlagen:/templates:ro
+    environment:
+      # Adresse, unter der dieser Container Open WebUI erreicht
+      Documents__OpenWebUiUrl: http://open-webui:8080
+      # Kommentare und Änderungen in Word tragen die Uhrzeit dieser Zeitzone
+      TZ: Europe/Berlin
+
+volumes:
+  open-webui:

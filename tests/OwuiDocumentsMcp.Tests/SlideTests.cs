@@ -188,6 +188,49 @@ public sealed class SlideTests(ServerFixture server) : IClassFixture<ServerFixtu
     }
 
     [Fact]
+    public void Font_names_can_carry_the_cut()
+    {
+        Assert.Equal(("Calibri", 300, null), FontBook.Split("Calibri Light"));
+        Assert.Equal(("Segoe UI", 600, null), FontBook.Split("Segoe UI SEMIBOLD"));
+        Assert.Equal(("Arial", null, 3), FontBook.Split("Arial Narrow"));
+        Assert.Equal(("Bahnschrift", 350, 3), FontBook.Split("Bahnschrift SemiLight Condensed"));
+        Assert.Equal(("Franklin Gothic", 500, 3), FontBook.Split("Franklin Gothic Medium Cond"));
+        Assert.Equal(("Calibri", null, null), FontBook.Split("Calibri"));
+        Assert.Equal(("Arial", 900, null), FontBook.Split("Arial Black"));
+        Assert.Equal(("Light", null, null), FontBook.Split("Light"));
+
+        // Windows führt „Segoe UI Semibold“ als Schnitt von Segoe UI. Andere Systeme haben die Schrift nicht.
+        if (SKFontManager.Default.MatchFamily("Segoe UI") is null)
+        {
+            return;
+        }
+
+        using var fonts = new FontBook();
+        Assert.Equal(600, fonts.Face("Segoe UI Semibold", bold: false, italic: false).FontWeight);
+        Assert.Equal(700, fonts.Face("Segoe UI Light", bold: true, italic: false).FontWeight);
+        Assert.Equal(900, fonts.Face("Segoe UI Black", bold: true, italic: false).FontWeight);
+        Assert.Empty(fonts.Missing);
+
+        // Einen Schnitt, den die Familie nicht hat, meldet der Server weiter als fehlend.
+        fonts.Face("Segoe UI Condensed", bold: false, italic: false);
+        Assert.Equal(["Segoe UI Condensed"], fonts.Missing);
+
+        // Vorläufig, für einen Lauf der CI: Was Windows selbst unter diesen Namen findet und was der Server daraus macht.
+        if (OperatingSystem.IsWindows())
+        {
+            using var others = new FontBook();
+            var facts = new[] { "Segoe UI Semibold", "Calibri", "Calibri Light", "Arial Black", "Arial Narrow" }.Select(name =>
+            {
+                var face = others.Face(name, bold: false, italic: false);
+                return $"{name}: {SKFontManager.Default.MatchFamily(name)?.FamilyName ?? "-"} / {face.FamilyName} {face.FontWeight} {face.FontWidth}";
+            });
+            Assert.Equal(
+                "Segoe UI Semibold: - / Segoe UI 600 5; Calibri: Calibri / Calibri 400 5; Calibri Light: - / Calibri 300 5; Arial Black: - / Arial 900 5; Arial Narrow: - / Segoe UI 400 5; fehlt: Arial Narrow",
+                $"{string.Join("; ", facts)}; fehlt: {string.Join(", ", others.Missing)}");
+        }
+    }
+
+    [Fact]
     public async Task Tables_and_charts_are_drawn_from_the_stored_values()
     {
         var (_, data) = await server.CreateAsync("create_pptx", JsonNode.Parse("""

@@ -30,6 +30,23 @@ Form „pie“ sind zwei vertauschte Seiten berichtigt. Hinweis von Apache POI: 
 Software Foundation. This product includes software developed at The Apache Software Foundation
 (<https://www.apache.org/>).“
 
+## Docker-Image
+
+Das Docker-Image baut auf dem Image `mcr.microsoft.com/dotnet/aspnet` von Microsoft auf, also auf Ubuntu mit der
+.NET-Laufzeit. Das Dockerfile installiert dazu diese Pakete von Ubuntu in unveränderter Form:
+
+| Paket | Inhalt | Lizenz | Urheber |
+| --- | --- | --- | --- |
+| `fonts-crosextra-carlito` | Schrift Carlito | SIL OFL 1.1 | tyPoland Lukasz Dziedzic |
+| `fonts-crosextra-caladea` | Schrift Caladea | SIL OFL 1.1 | The Caladea Project Authors |
+| `fonts-liberation` | Schriften Liberation Sans, Serif und Mono | SIL OFL 1.1 | Red Hat, Inc. |
+| `fonts-liberation-sans-narrow` | Schrift Liberation Sans Narrow | GPL-2 mit Ausnahme für Schriften | Red Hat, Inc. |
+| `fonts-dejavu-core`, `fonts-dejavu-mono` | Schriften DejaVu Sans, Serif und Mono | Bitstream Vera, Teile gemeinfrei | Bitstream, Inc. und andere |
+| `libfontconfig1`, `fontconfig-config` | Schriftverwaltung | MIT-ähnlich | Keith Packard und andere |
+
+Die Lizenztexte dieser Pakete und aller übrigen Teile von Ubuntu stehen im Image unter
+`/usr/share/doc/<Paket>/copyright`.
+
 ## Lizenztexte
 
 ### MIT (python-docx, python-pptx und die oben genannten Bibliotheken)

@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>OwuiDocumentsMcp</RootNamespace>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <!-- Ohne Versionsanhang aus Git, damit /health nur die Version zeigt -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-    <!-- Nur zum Entwickeln und Testen unter Linux. Dieselbe Version wie oben, sonst startet SkiaSharp nicht. -->
+    <!-- Für das Docker-Image und zum Entwickeln unter Linux. Dieselbe Version wie oben, sonst startet SkiaSharp nicht. -->
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.151.1" />
   </ItemGroup>
 
