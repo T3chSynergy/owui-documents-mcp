@@ -104,6 +104,25 @@ internal sealed partial class TextFlow
         }
     }
 
+    /// <summary>Wo die Zeilen mit welcher Farbe stehen, um sie mit dem Hintergrund zu vergleichen. Text mit eigener Markierung fehlt.</summary>
+    public IEnumerable<(SKRect Area, SKColor Color, int Letters)> Colors(SKRect area, int columns, float gap)
+    {
+        foreach (var (line, left, top, width) in Placed(area, columns, gap))
+        {
+            var free = width - line.Left - line.Width;
+            var x = left + line.Left + (line.Align switch { "ctr" => free / 2, "r" => free, _ => 0 });
+            foreach (var part in line.Parts)
+            {
+                if (!part.IsSpace && part.Look.Back is null)
+                {
+                    yield return (new SKRect(x, top, x + part.Width, top + line.Height), part.Look.Color, part.Text.Length);
+                }
+
+                x += part.Width;
+            }
+        }
+    }
+
     /// <summary>
     /// Die Fläche, die der Text bedeckt, wenn er ab der Oberkante der Fläche steht. Mit den Schriften auf dem Rechner der
     /// Person kann er breiter laufen als hier: Der Zuschlag rechnet das ein.

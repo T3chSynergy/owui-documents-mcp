@@ -29,6 +29,11 @@ internal sealed class PresentationView(OfficeFile file)
             lines.Add("Contains VBA macros (not shown, and not carried over into new files).");
         }
 
+        if (DeckDesign.Describe(_deck) is { } design)
+        {
+            lines.Add(design);
+        }
+
         var tokens = _deck.Tokens();
         if (tokens.Count > 0)
         {
@@ -88,7 +93,7 @@ internal sealed class PresentationView(OfficeFile file)
         {
             var slide = slides[number - 1];
             var layout = _deck.LayoutOf(slide);
-            var lines = new List<string> { $"## Slide {number} of {slides.Count} (layout \"{layout?.Name}\"{(IsHidden(slide) ? ", hidden" : "")})" };
+            var lines = new List<string> { $"## Slide {number} of {slides.Count} (layout \"{layout?.Name}\"{(IsHidden(slide) ? ", hidden" : "")}{(Package.Tree(slide).Element(Ns.P + "cSld")?.Element(Ns.P + "bg") is null ? "" : ", own background")})" };
             _twice = Package.Tree(slide).Descendants(Ns.P + "cNvPr").GroupBy(node => node.Get("name")?.Trim() ?? "", StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             lines.AddRange(_deck.Shapes(slide).SelectMany(shape => ShapeLines(shape, slide, layout, "  ")));
             if (Notes(slide) is { Length: > 0 } notes)
@@ -155,7 +160,8 @@ internal sealed class PresentationView(OfficeFile file)
         role += kind == "group" ? "" : string.Concat(Media.NamesIn(Package, slide, shape.Node).Select(image => " " + image));
         var box = _deck.Position(shape, layout);
         var id = _twice.Contains(shape.Name.Trim()) || shape.Name.Length == 0 ? $"id {shape.Id}, " : ""; // Damit create_pptx die richtige Form ändert.
-        var head = $"{indent}- \"{shape.Name}\" ({id}{role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
+        var fill = kind == "group" ? null : DeckColor.Describe(shape.Format?.Element(Ns.A + "solidFill"));
+        var head = $"{indent}- \"{shape.Name}\" ({id}{role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm{(fill is null ? "" : $", fill {fill}")})";
         if (kind == "group")
         {
             return Shape.In(shape.Node).SelectMany(child => ShapeLines(child, slide, layout, indent + "  ")).Prepend(head + ":");

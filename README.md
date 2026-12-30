@@ -19,12 +19,16 @@ mit Docker.
   Präsentation aussieht, und bessert nach, wenn etwa Text nicht in seinen Rahmen passt. Ändert das Modell eine
   vorhandene Folie und passt ein Text danach nicht mehr, steht das gleich in der Antwort des Servers. So erfährt es auch
   ein Modell ohne Bildverständnis.
+- **Präsentationen gestalten.** Das Modell gibt Farben, Schriften und Hintergrund für die ganze Präsentation vor, und der
+  Server trägt sie ins Design der Datei ein. Diagramme, Tabellen und Texte wechseln mit und bleiben bearbeitbar. Einzelne
+  Folien bekommen auf Wunsch einen eigenen Hintergrund, Formen eine eigene Farbe. Neue Präsentationen sind im Format 16:9
+  oder 4:3.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
   Absätze, Tabellenzeilen und Bilder und setzt Fußnoten. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter
   ein oder löscht sie, und alle Formeln, Diagramme und Regeln passen sich an. In PowerPoint ordnet, verdoppelt und
-  löscht es Folien, ändert einzelne Formen und Tabellen und setzt neue Textfelder, Tabellen, Diagramme und Bilder auf
-  eine vorhandene Folie. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word. Neuer Text sieht
+  löscht es Folien, ändert einzelne Formen und Tabellen und setzt neue Textfelder, Karten, Pfeile, Tabellen, Diagramme
+  und Bilder auf eine vorhandene Folie. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word. Neuer Text sieht
   aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und Animationen. Das Ergebnis
   ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
@@ -151,8 +155,9 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Pivot-Tabelle, eine Datentabelle oder eine mehrzellige Matrixformel zerschneiden würden. Zahlen vorhandener Diagramme
   ändern sich in Excel über ihre Zellen. SmartArt in Excel-Dateien ändert das Modell nicht.
 - **Diagramme in Word und PowerPoint:** Holt ein Diagramm seine Zahlen aus einer verknüpften Excel-Datei, ändert der
-  Server sie nicht. In Punkt-, Blasen- und Kursdiagrammen ändert das Modell Werte, fügt aber keine Reihen hinzu. Typ,
-  Farben und Achsen eines vorhandenen Diagramms bleiben, wie sie sind.
+  Server sie nicht. In Punkt-, Blasen- und Kursdiagrammen ändert das Modell Werte, fügt aber keine Reihen hinzu. Typ
+  und Achsen eines vorhandenen Diagramms bleiben, wie sie sind, die Farben ändern sich nur mit dem Design der
+  Präsentation.
 - **SmartArt:** Fügt das Modell Felder hinzu oder entfernt welche, ordnet Office die Grafik beim Öffnen neu an. Bis man
   die Datei in Word oder PowerPoint gespeichert hat, zeigen `view_slides` und andere Vorschauen sie nicht. Neue SmartArt
   legt das Modell nicht an.
@@ -180,10 +185,15 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Text, der im selben Aufruf auf ein Diagramm, eine Tabelle oder ein Bild folgt, kommt direkt darunter, etwa als
   Quellenangabe. Der Server misst dafür, was auf der Folie zu sehen ist, und rechnet bei Text einen Zuschlag ein, weil
   Schriften auf anderen Rechnern breiter laufen können. Ist nichts frei, lehnt er ab, statt etwas zu überdecken. Das
-  Modell nennt dann eine Stelle, schafft Platz oder legt eine neue Folie an. Andere Formen wie Pfeile oder Rechtecke und
-  neue SmartArt legt es nicht an. Auf Folien, die erst im selben Aufruf entstehen, ergänzt es nichts.
-- **PowerPoint bearbeiten:** Farben und Füllungen von Formen und das Layout einer vorhandenen Folie ändert das Modell
-  nicht, Notizen nur über das Ersetzen von Wörtern.
+  Modell nennt dann eine Stelle, schafft Platz oder legt eine neue Folie an. An Formen gibt es Rechteck, Ellipse, Dreieck,
+  Raute, Blockpfeil, Linie und Pfeil, für sie nennt das Modell immer die Stelle. Neue SmartArt legt es nicht an. Auf
+  Folien, die erst im selben Aufruf entstehen, ergänzt es nichts.
+- **PowerPoint gestalten:** Das Modell ändert die Farben und Schriften des Designs, nicht den Aufbau der Layouts. Fest
+  eingetragene Farben, etwa in Logos, folgen dem Design nicht. Der Server nennt sie dem Modell, und es kann sie gezielt
+  ersetzen. Auch Text, der danach schlecht zu lesen ist, nennt er. Das Design einer Hausvorlage soll das Modell nur
+  ändern, wenn man es ausdrücklich verlangt. Der Server weist darauf hin, verhindert es aber nicht.
+- **PowerPoint bearbeiten:** Das Format und das Layout vorhandener Folien ändert das Modell nicht, Notizen nur über das
+  Ersetzen von Wörtern. Mit einer Vorlage gilt deren Format.
 - **Excel gestalten:** Es gibt Zahlenformate, Spaltenbreiten und sechs feste Formate wie Kopfzeile oder Summe. Freie
   Farben und Rahmen, verbundene Zellen, bedingte Formate, Eingaberegeln und Namen legt das Modell nicht an. Es sortiert
   nicht und kopiert kein Blatt. Ein vorhandenes Diagramm löscht es nur zusammen mit seinem Blatt.

@@ -45,12 +45,18 @@ internal sealed class ShapeChanges(PresentationEditor editor)
         if (change.Delete == true)
         {
             Delete(part, tree, shape);
+            if (shape is { IsTitle: true, IsEmptyPlaceholder: false } && number > 0 && !Shape.In(tree).Any(other => other is { IsTitle: true, IsEmptyPlaceholder: false }))
+            {
+                editor.Warnings.Add($"{slide.Label}: its title \"{string.Join(' ', Shape.PlainText(shape.Text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}\" is deleted, so the slide has no title in the outline and for screen readers. "
+                    + "To give a title another look, keep it and change it with font_color, font, font_size, left and top.");
+            }
+
             return;
         }
 
-        if (!moves && !writes && change.FontSize is null && change.Chart is null && change.Table is null)
+        if (!moves && !writes && change.FontSize is null && change.Chart is null && change.Table is null && !ShapeLook.IsGiven(change))
         {
-            throw new DocumentException($"{place} changes nothing. Pass delete, left, top, width, height, text, font_size, chart or table.");
+            throw new DocumentException($"{place} changes nothing. Pass delete, left, top, width, height, text, font_size, fill, line_color, font_color, font, align, chart or table.");
         }
 
         if (change.Table is { } cells)
@@ -88,6 +94,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
             Resize(shape, size, place);
         }
 
+        ShapeLook.Apply(shape, change, place);
         if (change.Chart is { } data)
         {
             var chart = shape.Node.Element(A + "graphic")?.Element(A + "graphicData")?.Element(Ns.C + "chart")?.Get(Ns.R + "id");

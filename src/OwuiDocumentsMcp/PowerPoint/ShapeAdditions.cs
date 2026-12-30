@@ -13,11 +13,13 @@ namespace OwuiDocumentsMcp.PowerPoint;
 /// </summary>
 /// <param name="editor">Bearbeitet die Präsentation.</param>
 /// <param name="painter">Misst, was auf den Folien der Vorlage wo zu sehen ist.</param>
-internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter painter)
+/// <param name="design">Kennt die Farben des Designs.</param>
+internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter painter, DeckDesign design)
 {
     private const double EmuPerCm = 360_000;
     private const int EmuPerPoint = 12_700;
 
+    private static readonly XNamespace A = Ns.A;
     private static readonly XNamespace P = Ns.P;
 
     private readonly Presentation _deck = editor.Deck;
@@ -38,7 +40,10 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
     private long Gap => _deck.Width / 100;
 
     /// <summary>Was auf einer Folie Platz belegt.</summary>
-    private sealed record Taken(Box Box, string Name);
+    /// <param name="Box">Seine Fläche.</param>
+    /// <param name="Name">Sein Name.</param>
+    /// <param name="IsSurface">Ob es eine Fläche ohne Text ist, etwa eine Karte. Auf ihr soll oft etwas stehen.</param>
+    private sealed record Taken(Box Box, string Name, bool IsSurface = false);
 
     /// <summary>Wohin das Neue kommt.</summary>
     /// <param name="Box">Lage und Größe.</param>
@@ -65,9 +70,9 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         var tree = Presentation.Tree(Package.Tree(part)) ?? throw new DocumentException($"{place}: the slide has no shapes.");
         var slide = new PresentationEditor.SlideState(number, part, layout, tree, [], input.Slide);
         var kind = KindOf(input, place);
-        if (input.FontSize is not null && kind is not ("text" or "table"))
+        if (input.FontSize is not null && kind is not ("text" or "table" or "shape"))
         {
-            throw new DocumentException($"{place}.font_size goes with text and table, not with {kind}.");
+            throw new DocumentException($"{place}.font_size goes with text, shape and table, not with {kind}.");
         }
 
         if (input.FontSize is { } points && (double.IsNaN(points) || points < 1 || points > 400))
@@ -92,6 +97,9 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
 
                 // Ein Text nimmt nur die Höhe, die er braucht. Für das, was folgt, bleibt der Rest.
                 (spot, shape) = AddText(slide, input, taken, place, smallest);
+                break;
+            case "shape":
+                (spot, shape) = AddShape(slide, input, taken, place, smallest);
                 break;
             case "table":
                 if (input.Table!.Max(row => row.Count) == 0)
@@ -147,13 +155,31 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         if (!before.Contains(shape.Node))
         {
             Settle(tree, shape);
+            if (input.Behind)
+            {
+                shape.Node.Remove();
+                tree.Element(P + "grpSpPr")!.AddAfterSelf(shape.Node);
+            }
+        }
+
+        // Bei einem Diagramm oder Bild sagt die Meldung, was dafür nicht geht.
+        ShapeLook.Apply(shape, input, place);
+        if (kind == "diagram" && PresentationEditor.TextIn(input.Diagram!) is { Length: > 0 } text && _deck.Position(shape, layout) is var cover
+            && cover.Width * (double)cover.Height > 0.7 * _deck.Width * _deck.Height)
+        {
+            editor.Warnings.Add($"{slide.Label}: \"{shape.Name}\" covers the slide and contains text ({text}). Nobody can edit or search it there, and it does not follow the design. "
+                + "Pass the decoration without text as background with change_backgrounds or design.background, and keep titles, footers and text as shapes of the slide.");
         }
 
         var box = _deck.Position(shape, layout);
         // Was die Form bedeckt, ist nicht immer ihr Rahmen: Eine Tabelle wächst mit ihrem Text, und von einem Textfeld sieht man nur den Text.
         var seen = _painter.Measure(input.Slide).Where(entry => entry.Shape.Node == shape.Node).Select(entry => (Box?)entry.Area).FirstOrDefault() ?? box;
         Remember(input.Slide, box with { Height = Math.Max(box.Top + box.Height, seen.Top + seen.Height) - box.Top }, spot, room, taken);
-        Warn(slide, shape, box, seen, taken, tableFont);
+        if (!input.Behind)
+        {
+            Warn(slide, shape, box, seen, taken, tableFont);
+        }
+
         var role = (shape.Type is { } type ? $"placeholder {type} idx {shape.Index}" : PresentationView.Kind(shape))
             + string.Concat(Media.NamesIn(Package, part, shape.Node).Select(image => " " + image));
         return $"{slide.Label}: \"{shape.Name}\" ({role}, at {Box.Cm(box.Left)}/{Box.Cm(box.Top)} cm, {Box.Cm(box.Width)} × {Box.Cm(box.Height)} cm)";
@@ -170,7 +196,8 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
             }
         }
 
-        Add(!string.IsNullOrWhiteSpace(input.Text), "text");
+        Add(!string.IsNullOrWhiteSpace(input.Text) && input.Shape is null, "text");
+        Add(input.Shape is not null, "shape");
         Add(input.Table is { Count: > 0 }, "table");
         Add(input.Chart is not null, "chart");
         Add(!string.IsNullOrWhiteSpace(input.Image), "image");
@@ -178,7 +205,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         return given.Count switch
         {
             1 => given[0],
-            0 => throw new DocumentException($"{place} adds nothing. Pass one of text, table, chart, image or diagram."),
+            0 => throw new DocumentException($"{place} adds nothing. Pass one of text, shape, table, chart, image or diagram."),
             _ => throw new DocumentException($"{place} has {string.Join(" and ", given)}. Each entry adds one element, so use one entry for each."),
         };
     }
@@ -225,6 +252,86 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         return (spot, shape);
     }
 
+    // Gezeichnete Formen
+
+    /// <summary>Eine Fläche, wahlweise mit Text, oder eine Linie. Ohne Farbe bekommt sie die erste Akzentfarbe des Designs.</summary>
+    private (Place Spot, Shape Shape) AddShape(PresentationEditor.SlideState slide, ShapeAddInput input, List<Taken> taken, string place, (long Width, long Height) smallest)
+    {
+        var isLine = input.Shape is "line" or "arrow";
+        if (input.Left is null || input.Top is null || input.Width is null || input.Height is null)
+        {
+            throw new DocumentException($"{place}: a {input.Shape} needs left, top, width and height in cm.{(isLine ? " A horizontal line has height 0, a vertical one width 0." : "")}");
+        }
+
+        if (isLine && !string.IsNullOrWhiteSpace(input.Text))
+        {
+            throw new DocumentException($"{place}: a {input.Shape} takes no text. Use one entry for the line and one for the text.");
+        }
+
+        var spot = Find(slide, input, isLine ? "line" : "shape", taken, place, smallest, []);
+        var shape = PresentationEditor.TextBox(slide, spot.Box);
+        var properties = shape.Format!;
+        var common = shape.Node.Descendants(P + "cNvPr").First();
+        if (isLine)
+        {
+            common.Set("name", $"Line {shape.Id - 1}");
+            properties.Element(A + "prstGeom")!.Set("prst", "line");
+            properties.Add(new XElement(
+                A + "ln", new XAttribute("w", 19_050), new XElement(A + "solidFill", DeckColor.Element(input.LineColor ?? input.Fill ?? "accent1", $"{place}.line_color")),
+                input.Shape == "arrow" ? new XElement(A + "tailEnd", new XAttribute("type", "triangle")) : null));
+            var line = new XElement(P + "cxnSp", new XElement(P + "nvCxnSpPr", common, new XElement(P + "cNvCxnSpPr"), new XElement(P + "nvPr")), properties);
+            shape.Node.ReplaceWith(line);
+            return (spot, new Shape(line));
+        }
+
+        common.Set("name", $"Shape {shape.Id - 1}");
+        shape.Node.Descendants(P + "cNvSpPr").First().RemoveAttributes();
+        var outline = properties.Element(A + "prstGeom")!;
+        outline.Set("prst", input.Shape switch
+        {
+            "rounded_rectangle" => "roundRect",
+            "block_arrow" => "rightArrow",
+            "rectangle" => "rect",
+            var name => name,
+        });
+        if (input.Shape == "rounded_rectangle")
+        {
+            // Office rundet im Verhältnis zur Größe, große Karten sähen damit aus wie Pillen.
+            var radius = Math.Min(16_667, (long)(0.3 * EmuPerCm * 100_000 / Math.Min(spot.Box.Width, spot.Box.Height)));
+            outline.Element(A + "avLst")!.Add(new XElement(A + "gd", new XAttribute("name", "adj"), new XAttribute("fmla", $"val {radius}")));
+        }
+
+        // Ohne eigene Angabe ist der Text so hell oder dunkel, dass er auf der Füllung lesbar ist.
+        var hasFill = input.Fill?.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) != true;
+        var fill = new XElement(A + "solidFill", DeckColor.Element(hasFill ? input.Fill ?? "accent1" : "accent1", $"{place}.fill"));
+        properties.Add(hasFill ? fill : new XElement(A + "noFill"), new XElement(A + "ln", new XElement(A + "noFill")));
+        var body = shape.Text!.Element(A + "bodyPr")!;
+        body.Set("anchor", "ctr");
+        if (string.IsNullOrWhiteSpace(input.Text))
+        {
+            return (spot, shape);
+        }
+
+        if (PresentationEditor.HasDiagramBlock(input.Text))
+        {
+            throw new DocumentException($"{place}: pass the Mermaid or SVG code in `diagram`, not in text.");
+        }
+
+        var lines = SlideLine.Split(input.Text);
+        editor.Write(slide, shape, lines, fits: false);
+        var theme = design.ThemeOf(slide.Part);
+        var reads = !hasFill || input.Opacity < 50 || theme.Color(fill) is not { } color
+            || DeckColor.Contrast(color, theme.Named("tx1")) >= DeckColor.Contrast(color, theme.Named("bg1"));
+        ShapeLook.Apply(shape, new ShapeLookInput { FontColor = reads ? "text" : "background", Align = lines.Exists(line => line.Kind == LineKind.Bullet) ? "left" : "center" }, place);
+        if (input.FontSize is { } size)
+        {
+            ShapeChanges.Resize(shape, size, place);
+        }
+
+        editor.Fit(slide, shape, shape.Text!, lines);
+        return (spot, shape);
+    }
+
     // Die Stelle
 
     /// <summary>Bestimmt Lage und Größe: wie angegeben, sonst in einem leeren Platzhalter, sonst auf der größten freien Fläche.</summary>
@@ -248,7 +355,7 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
             return value is null ? null : (long)Math.Round(value.Value * EmuPerCm);
         }
 
-        var (left, top, width, height) = (Emu(input.Left, "left", -500), Emu(input.Top, "top", -500), Emu(input.Width, "width", 0.1), Emu(input.Height, "height", 0.1));
+        var (left, top, width, height) = (Emu(input.Left, "left", -500), Emu(input.Top, "top", -500), Emu(input.Width, "width", kind == "line" ? 0 : 0.1), Emu(input.Height, "height", kind == "line" ? 0 : 0.1));
         if (left is not null && top is not null)
         {
             // Bis zum Rand der Folie, mit dem Abstand, den auch neue Folien halten.
@@ -434,8 +541,10 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         .. _painter.Measure(number)
             .Where(seen => seen.Area.Width < _deck.Width * 0.9 || seen.Area.Height < _deck.Height * 0.9)
             // Eine waagerechte oder senkrechte Linie hat keine Höhe oder Breite, belegt aber ihren Strich.
-            .Select(seen => new Taken(seen.Area with { Width = Math.Max(seen.Area.Width, 1), Height = Math.Max(seen.Area.Height, 1) }, seen.Shape.Name)),
+            .Select(seen => new Taken(seen.Area with { Width = Math.Max(seen.Area.Width, 1), Height = Math.Max(seen.Area.Height, 1) }, seen.Shape.Name, IsSurface(seen.Shape))),
     ];
+
+    private static bool IsSurface(Shape shape) => shape.Node.Name == P + "sp" && shape.Placeholder is null && Shape.PlainText(shape.Text).Trim().Length == 0;
 
     /// <summary>
     /// Die beste freie Fläche. Die Folie wird dazu in Kästchen geteilt, und jedes Rechteck aus freien Kästchen bewertet:
@@ -545,6 +654,12 @@ internal sealed class ShapeAdditions(PresentationEditor editor, SlidePainter pai
         // Über etwas liegt die Form, wenn sie mehr als ein Zehntel der kleineren der beiden Flächen verdeckt.
         var under = taken.Where(other =>
         {
+            if (other.IsSurface && box.Left >= other.Box.Left - edge && box.Top >= other.Box.Top - edge
+                && box.Left + box.Width <= other.Box.Left + other.Box.Width + edge && box.Top + box.Height <= other.Box.Top + other.Box.Height + edge)
+            {
+                return false;
+            }
+
             var (width, height) = (
                 Math.Min(box.Left + box.Width, other.Box.Left + other.Box.Width) - Math.Max(box.Left, other.Box.Left),
                 Math.Min(box.Top + box.Height, other.Box.Top + other.Box.Height) - Math.Max(box.Top, other.Box.Top));

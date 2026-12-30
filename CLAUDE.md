@@ -48,6 +48,9 @@ Entscheidungen, die man dem Code nicht ansieht:
   eigenes Projekt.
 - Zahlen eines Diagramms stehen im Diagramm und in einer eingebetteten Arbeitsmappe. Der Server ändert immer beides.
   Widersprechen sie sich, gilt, was das Diagramm zeigt.
+- Ein dunkles Design vertauscht im Master nur, welche Designfarbe für Text und welche für Hintergrund steht. Office und
+  viele Tabellenformate erwarten unter „dunkel“ eine dunkle Farbe. Trüge der Server dort eine helle ein, würden sie
+  unlesbar.
 - Folien zeichnet der Server mit eigenem Code. LibreOffice müsste auf dem Server installiert sein, und die freie
   Bibliothek ShapeCrawler lässt Hintergründe aus Layout und Master weg. Kann der Code etwas nicht zeichnen, sagt er es dem
   Modell, statt es wegzulassen.
