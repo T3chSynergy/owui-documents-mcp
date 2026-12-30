@@ -43,8 +43,8 @@ internal sealed class DeckDesign(PresentationEditor editor)
         }
 
         // Vor den neuen Namen, damit sich alte Namen im Aufruf auf die Datei beziehen, wie das Modell sie gelesen hat.
-        ReplaceColors(input.ReplaceColors ?? []);
-        ReplaceFonts(input.ReplaceFonts ?? []);
+        ReplaceColors(input.ReplaceColors ?? [], isStrict: colors.Count == 0);
+        ReplaceFonts(input.ReplaceFonts ?? [], isStrict: Clean(input.HeadingFont) is null && Clean(input.BodyFont) is null);
         foreach (var master in Masters)
         {
             if (Package.Related(master, "theme").FirstOrDefault() is not { } part || Package.Tree(part).Element(A + "themeElements") is not { } theme)
@@ -128,6 +128,12 @@ internal sealed class DeckDesign(PresentationEditor editor)
             colors = new(colors) { ["tx2"] = DeckColor.Hex(text) };
         }
 
+        if (colors.ContainsKey("bg1") && !colors.ContainsKey("bg2"))
+        {
+            // Sonst stünden Titelfolien und Flächen weiter in der alten zweiten Hintergrundfarbe, etwa blau in einem braunen Design.
+            colors = new(colors) { ["bg2"] = DeckColor.Hex(Brush.Mix(back, text, 0.1f)) };
+        }
+
         Set(scheme, Target(map, "bg1"), DeckColor.Hex(back), isGiven: colors.ContainsKey("bg1"));
         Set(scheme, Target(map, "tx1"), DeckColor.Hex(text), isGiven: colors.ContainsKey("bg1") || colors.ContainsKey("tx1"));
         foreach (var (slot, hex) in colors.Where(entry => entry.Key is not ("bg1" or "tx1")))
@@ -192,13 +198,18 @@ internal sealed class DeckDesign(PresentationEditor editor)
         var theme = ThemeOf(part);
         var (text, reverse) = (theme.Named("tx1"), theme.Named("bg1"));
         var (now, other) = (DeckColor.Contrast(back, text), DeckColor.Contrast(back, reverse));
+        if (now >= Readable)
+        {
+            return;
+        }
+
         var number = _deck.Slides.ToList().IndexOf(part) + 1;
-        if (number > 0)
+        if (number > 0 && other > now)
         {
             // Eine Folie zeigt selbst, ob der Tausch hilft: Auf einer Titelfolie ist der Text vielleicht schon hell.
             var before = Unreadable(number);
             Reverse(part);
-            if (Unreadable(number) is var after && (after < before || (after == before && now < Readable && other > now)))
+            if (Unreadable(number) <= before)
             {
                 ReportReverse(label, reverse, text);
             }
@@ -207,11 +218,6 @@ internal sealed class DeckDesign(PresentationEditor editor)
                 Reverse(part);
             }
 
-            return;
-        }
-
-        if (now >= Readable)
-        {
             return;
         }
 
@@ -321,11 +327,17 @@ internal sealed class DeckDesign(PresentationEditor editor)
         }
     }
 
-    private void ReplaceFonts(Dictionary<string, string> fonts)
+    private void ReplaceFonts(Dictionary<string, string> fonts, bool isStrict)
     {
         foreach (var (old, now) in fonts)
         {
             var found = Fonts().Where(entry => entry.Node.Get("typeface")!.Equals(old.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (found.Count == 0 && !isStrict)
+            {
+                editor.Notes.Add($"design.replace_fonts: no text sets the font '{old}' directly. Fonts of the design change with heading_font and body_font.");
+                continue;
+            }
+
             if (found.Count == 0)
             {
                 var known = Fonts().Select(entry => entry.Node.Get("typeface")!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -346,14 +358,23 @@ internal sealed class DeckDesign(PresentationEditor editor)
 
     // Fest eingetragene Farben
 
-    private void ReplaceColors(Dictionary<string, string> colors)
+    /// <param name="colors">Alte und neue Farben.</param>
+    /// <param name="isStrict">Ob eine Farbe, die es nicht gibt, ein Fehler ist. Zusammen mit neuen Designfarben nennt das Modell oft auch die alten des Designs, die wechseln ohnehin.</param>
+    private void ReplaceColors(Dictionary<string, string> colors, bool isStrict)
     {
+        var missing = new List<string>();
         // Erst alles suchen, dann ändern: So lassen sich zwei Farben auch vertauschen.
         var changes = new List<(XElement Node, XElement Now)>();
         foreach (var (old, now) in colors)
         {
             var hex = ColorNames.Hex(old) ?? throw new DocumentException($"design.replace_colors: '{old}' is not a color. Use hex such as 'C00000'.");
             var found = Fixed().Where(entry => entry.Node.Get("val")!.Equals(hex, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (found.Count == 0 && !isStrict)
+            {
+                missing.Add(hex);
+                continue;
+            }
+
             if (found.Count == 0)
             {
                 throw new DocumentException($"design.replace_colors: nothing has the fixed color {hex}. "
@@ -361,6 +382,11 @@ internal sealed class DeckDesign(PresentationEditor editor)
             }
 
             changes.AddRange(found.Select(entry => (entry.Node, DeckColor.Element(now, $"design.replace_colors.{old}"))));
+        }
+
+        if (missing.Count > 0)
+        {
+            editor.Notes.Add($"design.replace_colors: nothing sets {string.Join(", ", missing)} directly. Colors of the design change with design.colors.");
         }
 
         foreach (var (node, now) in changes)
@@ -372,7 +398,12 @@ internal sealed class DeckDesign(PresentationEditor editor)
 
     private IEnumerable<(XElement Node, string Place)> Fixed() =>
         Parts().SelectMany(entry => Package.Tree(entry.Part).Descendants(A + "srgbClr")
-            .Where(node => node.Get("val") is { Length: 6 } && !node.Ancestors().Any(parent => parent.Name.LocalName is "effectLst" or "extLst" or "clrChange")).ToList().Select(node => (node, entry.Place)));
+            .Where(node => node.Get("val") is { Length: 6 } && !node.Ancestors().Any(parent => parent.Name.LocalName is "effectLst" or "extLst" or "clrChange")).ToList().Select(node => (node, NameOf(node) + entry.Place)));
+
+    /// <summary>Der Name der Form gehört dazu, an ihm erkennt das Modell etwa ein Logo.</summary>
+    private static string NameOf(XElement node) =>
+        node.Ancestors().FirstOrDefault(parent => parent.Name == P + "sp" || parent.Name == P + "cxnSp" || parent.Name == P + "pic") is { } shape
+        && shape.Elements().First().Element(P + "cNvPr")?.Get("name") is { Length: > 0 } name ? $"\"{name}\" in " : "";
 
     private string Listed()
     {
@@ -389,7 +420,7 @@ internal sealed class DeckDesign(PresentationEditor editor)
     {
         if (Listed() is { Length: > 0 } list)
         {
-            editor.Notes.Add($"These fixed colors do not follow the design: {list}. If they no longer fit, change them with design.replace_colors, for example to accent1. Leave the colors of logos.");
+            editor.Notes.Add($"These fixed colors do not follow the design: {list}. If they no longer fit, change them with design.replace_colors, for example to accent1. Do not replace colors of a logo, of its text or of the area behind it. A logo keeps its look in every design.");
         }
     }
 

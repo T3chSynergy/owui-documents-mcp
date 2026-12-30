@@ -29,7 +29,7 @@ internal sealed class DocumentTools(
 
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
-        Redesigning a presentation: change its colors, fonts and background with `design`, single slides with change_backgrounds, and shapes with fill and font_color. Prefer design colors such as accent1, they keep charts, tables and shapes consistent. Keep titles, footers and slide numbers as the elements they are, and never draw text into a picture, nobody can edit it there. Leave the design of a house template as it is unless the user explicitly asks for another one.
+        Redesigning a presentation: change its colors, fonts and background with `design`, single slides with change_backgrounds, and shapes with fill and font_color. Prefer design colors such as accent1, they keep charts, tables and shapes consistent. Keep titles, footers and slide numbers as the elements they are, and never draw text into a picture, nobody can edit it there. Never recolor or hide a logo. Leave the design of a house template as it is unless the user explicitly asks for another one.
 
         Afterwards: check the returned warnings and formula_errors and correct the file if needed. If you have vision, look at a new or changed presentation with view_slides and correct slides where text is cut off, overlaps or looks unbalanced, for example with change_shapes. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
         """;

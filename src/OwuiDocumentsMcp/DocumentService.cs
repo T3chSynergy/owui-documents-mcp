@@ -647,9 +647,10 @@ internal static class DocumentService
         }
 
         arrangement.Apply(places, [.. added, .. copied]);
-        foreach (var (slide, texts) in readable?.New(places) ?? [])
+        // Ein Text aus dem Master stünde sonst für jede Folie einzeln da.
+        foreach (var same in (readable?.New(places) ?? []).GroupBy(entry => entry.Texts, entry => PresentationEditor.SlideState.LabelOf(entry.Slide, places[entry.Slide - 1].Old)))
         {
-            editor.Warnings.Add($"{PresentationEditor.SlideState.LabelOf(slide, places[slide - 1].Old)}: hard to read is now {texts}. Pass another font_color or fill for these shapes with change_shapes, or other design.colors.");
+            editor.Warnings.Add($"{string.Join(", ", same)}: hard to read is now {same.Key}. Pass another font_color or fill for these shapes with change_shapes, or other design.colors.");
         }
 
         var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));

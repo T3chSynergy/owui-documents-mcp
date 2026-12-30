@@ -98,6 +98,9 @@ public sealed class DesignTests(ServerFixture server) : IClassFixture<ServerFixt
         using var slide = Draw(deck, 2);
         Assert.Equal(SKColor.Parse("101820"), slide.GetPixel(3, 3));
         Assert.True(Count(slide, "FFFFFF") > 100);
+        // Die Titelfolie steht in der zweiten Hintergrundfarbe. Sie passt sich an, statt in der alten zu bleiben.
+        using var start = Draw(deck, 1);
+        Assert.Equal(SKColor.Parse("272F36"), start.GetPixel(3, 3));
 
         (_, answer) = await CreateAsync($$"""{"slides": {{Slides}}, "design": {"colors": {"background": "101820", "text": "303030"} } }""");
         Assert.Contains(Texts(answer, "warnings"), warning => warning.Contains("Text 303030 is hard to read on the background 101820", StringComparison.Ordinal));
@@ -110,7 +113,7 @@ public sealed class DesignTests(ServerFixture server) : IClassFixture<ServerFixt
         var deck = SlideTests.Deck(SlideTests.Form("{2|2|10|5}", look: "<a:solidFill><a:srgbClr val=\"009b74\"><a:alpha val=\"50000\"/></a:srgbClr></a:solidFill>", text: text));
         var file = server.OpenWebUi.Put("a", "fest.pptx", deck.Package.Save());
         var (changed, answer) = await CreateAsync($$"""{"template": "{{file}}", "design": {"colors": {"accent1": "C8324B"}, "body_font": "Georgia"} }""");
-        Assert.Contains(Texts(answer, "notes"), note => note.Contains("009B74 (slide 1)", StringComparison.Ordinal));
+        Assert.Contains(Texts(answer, "notes"), note => note.Contains("009B74 (\"Form\" in slide 1)", StringComparison.Ordinal));
         Assert.Contains(Texts(answer, "notes"), note => note.Contains("Arial (slide 1)", StringComparison.Ordinal));
         // Eine Schrift aus der Familie des Designs folgt ihm.
         Assert.Equal(["Arial", "+mn-lt"], changed.Package.Tree(changed.Slides[0]).Descendants(A + "latin").Select(node => node.Get("typeface")));
@@ -122,7 +125,11 @@ public sealed class DesignTests(ServerFixture server) : IClassFixture<ServerFixt
         Assert.Equal(("accent1", 50_000), (fill.Get("val"), fill.Element(A + "alpha").Int("val")));
         Assert.Equal("+mj-lt", slide.Descendants(A + "latin").First().Get("typeface"));
 
-        await server.RefuseAsync("create_pptx", JsonNode.Parse($$"""{"filename": "x", "template": "{{file}}", "design": {"replace_colors": {"123456": "accent1"} } }""")!, "nothing has the fixed color 123456. There are: 009B74 (slide 1)");
+        // Zusammen mit neuen Farben oder Schriften für das Design ist eine unbekannte alte kein Fehler.
+        (_, answer) = await CreateAsync($$"""{"template": "{{file}}", "design": {"colors": {"accent1": "C8324B"}, "replace_colors": {"123456": "accent1", "009B74": "accent1"}, "body_font": "Georgia", "replace_fonts": {"Verdana": "body", "Arial": "body"} } }""");
+        Assert.Equal(["design.replace_colors: nothing sets 123456 directly", "design.replace_fonts: no text sets the font 'Verdana' directly"], Texts(answer, "notes").Select(note => note.Split('.')[0] + "." + note.Split('.')[1]).Order());
+
+        await server.RefuseAsync("create_pptx", JsonNode.Parse($$"""{"filename": "x", "template": "{{file}}", "design": {"replace_colors": {"123456": "accent1"} } }""")!, "nothing has the fixed color 123456. There are: 009B74 (\"Form\" in slide 1)");
         await server.RefuseAsync("create_pptx", JsonNode.Parse($$"""{"filename": "x", "template": "{{file}}", "design": {"replace_fonts": {"Verdana": "body"} } }""")!, "There are: Arial, Calibri Light");
     }
 
@@ -181,6 +188,20 @@ public sealed class DesignTests(ServerFixture server) : IClassFixture<ServerFixt
         Assert.Equal(["masterClrMapping", "overrideClrMapping"], deck.Slides.Take(2).Select(part => deck.Package.Tree(part).Element(P + "clrMapOvr")!.Elements().Single().Name.LocalName));
         Assert.StartsWith("Slide 2: text in design colors became light", Assert.Single(Texts(answer, "notes")), StringComparison.Ordinal);
         Assert.Empty(Texts(answer, "warnings"));
+
+        // Zwei dunkle Felder mit Text in der Hintergrundfarbe sind im dunklen Design kaum zu lesen. Das ist kein Grund, auf
+        // der Folie "text" und "background" zu vertauschen, denn die Textfarbe passt zum Hintergrund.
+        const string white = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"de-DE\" sz=\"1800\"><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill></a:rPr><a:t>Feld</a:t></a:r></a:p>";
+        const string dark = "<a:solidFill><a:srgbClr val=\"321625\"/></a:solidFill>";
+        var fields = SlideTests.Deck(SlideTests.Form("{2|2|10|5}", look: dark, text: white) + SlideTests.Form("{2|9|10|5}", look: dark, text: white));
+        (deck, answer) = await CreateAsync($$"""
+            {
+              "template": "{{server.OpenWebUi.Put("a", "felder.pptx", fields.Package.Save())}}", "design": {"colors": {"background": "100C17", "text": "F2E8EE"} },
+              "change_backgrounds": [{"slides": "1", "gradient": ["0A0812", "30131F"]}]
+            }
+            """);
+        Assert.Empty(deck.Package.Tree(deck.Slides[0]).Descendants(A + "overrideClrMapping"));
+        Assert.StartsWith("Slide 1: hard to read is now \"Form\" with text 100C17 on 321625", Assert.Single(Texts(answer, "warnings")), StringComparison.Ordinal);
 
         // Eine feste Farbe kann der Server nicht mitnehmen, aber nennen.
         (_, answer) = await CreateAsync($$"""

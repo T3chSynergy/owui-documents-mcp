@@ -78,7 +78,7 @@ internal sealed class BackgroundChangeInput : BackgroundInput
 
 internal sealed class DesignInput
 {
-    [Description("New colors in hex by name: background, text, background2, text2, accent1 to accent6, link. Titles often use text2, charts accent1 onwards. For a dark design pass a dark background and a light text")]
+    [Description("New colors in hex by name: background, text, background2, text2, accent1 to accent6, link. Titles often use text2, charts accent1 onwards. For a dark design pass a dark background and a light text. Titles, text, footers, tables and charts follow by themselves, no change_shapes needed")]
     public Dictionary<string, string>? Colors { get; init; }
 
     public string? HeadingFont { get; init; }
