@@ -490,11 +490,12 @@ internal static class DocumentService
         var slides = input.Slides ?? [];
         var copies = input.CopySlides ?? [];
         var changesSlides = copies.Count > 0 || input.ChangeShapes is { Count: > 0 } || input.AddShapes is { Count: > 0 } || input.ReplaceImages is { Count: > 0 }
-            || !string.IsNullOrWhiteSpace(input.DeleteSlides) || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null);
+            || !string.IsNullOrWhiteSpace(input.DeleteSlides) || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null)
+            || input.ChangeBackgrounds is { Count: > 0 };
         var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
-        if (slides.Count == 0 && !fills && !changesSlides)
+        if (slides.Count == 0 && !fills && !changesSlides && (input.Design is null || source is null))
         {
-            throw new DocumentException("Pass `slides`, or together with `template` for example `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
+            throw new DocumentException("Pass `slides`, or together with `template` for example `design`, `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
         }
 
         ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
@@ -504,7 +505,13 @@ internal static class DocumentService
             throw new DocumentException("Changes to existing slides do not go with keep_template_slides=false.");
         }
 
-        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language);
+        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language, input.SlideSize == "4:3");
+        if (source is not null && input.SlideSize is { } format && Math.Abs((editor.Deck.Width / (double)editor.Deck.Height) - (format == "4:3" ? 4 / 3.0 : 16 / 9.0)) > 0.02)
+        {
+            throw new DocumentException($"slide_size: the template has slides of {Box.Cm(editor.Deck.Width)} × {Box.Cm(editor.Deck.Height)} cm, and this tool cannot change the size of an existing presentation. "
+                + "In PowerPoint this is Design > Slide Size. Or create the presentation without `template`, or use a template with the wanted size.");
+        }
+
         var values = new Values(input.Values);
         var notes = new List<string>();
         Dictionary<string, int> replaced = [];
@@ -533,12 +540,38 @@ internal static class DocumentService
         var places = SlideOrder.Plan(
             editor.SlideCount, input.DeleteSlides, input.SlideOrder, [.. slides.Select(slide => slide.AfterSlide), .. copies.Select(copy => copy.AfterSlide ?? copy.Slide)], slides.Count);
         var arrangement = editor.Arrangement();
+        var design = new DeckDesign(editor);
+        var backgrounds = new Backgrounds(editor, design);
         var copied = new List<XElement>();
         var addedShapes = new List<string>();
+        // Neue Farben können Text unlesbar machen, der eigene feste Farben hat oder auf einer farbigen Fläche steht.
+        var recolors = input.Design is not null || input.ChangeBackgrounds is { Count: > 0 } || slides.Exists(slide => slide.Background is not null)
+            || (input.ChangeShapes ?? []).Cast<ShapeLookInput>().Concat(input.AddShapes ?? []).Any(ShapeLook.IsGiven);
+        var readable = recolors ? new ReadableCheck(editor.Deck) : null;
         if (source is not null)
         {
             using var painter = new SlidePainter(editor.Deck);
-            var overflow = new OverflowCheck(painter, editor.Deck, [.. (input.ChangeShapes ?? []).Select(change => change.Slide), .. (input.AddShapes ?? []).Select(shape => shape.Slide)]);
+            // Andere Schriften können auf jeder Folie mehr Platz brauchen.
+            var affected = input.Design is { HeadingFont: not null } or { BodyFont: not null } or { ReplaceFonts.Count: > 0 } ? Enumerable.Range(1, Math.Min(editor.SlideCount, 100)) : [];
+            var overflow = new OverflowCheck(painter, editor.Deck, [.. (input.ChangeShapes ?? []).Select(change => change.Slide), .. (input.AddShapes ?? []).Select(shape => shape.Slide), .. affected]);
+            if (input.Design is { } look)
+            {
+                ApplyDesign(design, backgrounds, look);
+                if (source.Template is { } template)
+                {
+                    notes.Add($"The design of the prepared template \"{template.Name}\" was changed. If the user did not ask for that, create the file again without `design`.");
+                }
+            }
+
+            foreach (var (index, change) in (input.ChangeBackgrounds ?? []).Index())
+            {
+                foreach (var slide in editor.Deck.Select(change.Slides))
+                {
+                    backgrounds.Apply(
+                        editor.Deck.Slides[slide - 1], change, PresentationEditor.SlideState.LabelOf(places.FindIndex(found => found.Old == slide) + 1 is var now and > 0 ? now : slide, slide), $"change_backgrounds[{index}]");
+                }
+            }
+
             editor.Fill(values);
             replaced = input.Replace is null ? [] : editor.Replace(input.Replace);
             var shapes = new ShapeChanges(editor);
@@ -564,7 +597,7 @@ internal static class DocumentService
             }
 
             // Zuletzt, damit der freie Platz so gesucht wird, wie die Folie nach den übrigen Änderungen aussieht.
-            var additions = new ShapeAdditions(editor, painter);
+            var additions = new ShapeAdditions(editor, painter, design);
             var newShapes = input.AddShapes ?? [];
             foreach (var (index, shape) in newShapes.Index())
             {
@@ -592,13 +625,54 @@ internal static class DocumentService
             }
         }
 
-        var added = slides.Select((slide, index) => editor.Add(slide, places.IndexOf(new SlidePlace(null, index)) + 1)).ToList();
+        if (source is null && input.Design is not null)
+        {
+            ApplyDesign(design, backgrounds, input.Design);
+        }
+
+        var added = new List<XElement>();
+        foreach (var (index, slide) in slides.Index())
+        {
+            var number = places.IndexOf(new SlidePlace(null, index)) + 1;
+            var (part, entry) = editor.Add(slide, number);
+            added.Add(entry);
+            if (slide.Background is { } background)
+            {
+                backgrounds.Apply(part, background, PresentationEditor.SlideState.LabelOf(number, null), $"slides[{index}].background");
+            }
+            else if (input.Design?.Background?.HideGraphics == true)
+            {
+                editor.Deck.Package.Tree(part).Set("showMasterSp", 0);
+            }
+        }
+
         arrangement.Apply(places, [.. added, .. copied]);
+        // Ein Text aus dem Master stünde sonst für jede Folie einzeln da.
+        foreach (var same in (readable?.New(places) ?? []).GroupBy(entry => entry.Texts, entry => PresentationEditor.SlideState.LabelOf(entry.Slide, places[entry.Slide - 1].Old)))
+        {
+            editor.Warnings.Add($"{string.Join(", ", same)}: hard to read is now {same.Key}. Pass another font_color or fill for these shapes with change_shapes, or other design.colors.");
+        }
+
         var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));
         ReportFilling(result, values, replaced);
         result.Note("added_shapes", addedShapes);
-        result.Note("notes", notes);
+        result.Note("notes", notes.Concat(editor.Notes).Distinct());
         result.Note("warnings", editor.Warnings.Distinct());
         return result;
+    }
+
+    private static void ApplyDesign(DeckDesign design, Backgrounds backgrounds, DesignInput input)
+    {
+        design.Apply(input);
+        // Wer nur die Hintergrundfarbe nennt, erwartet sie auch dort, wo der Master ein Bild oder eine feste Farbe hat.
+        var color = input.Colors?.Keys.Any(name => DeckColor.Slot(name) == "bg1") == true;
+        if (input.Background is { } background)
+        {
+            backgrounds.ApplyToAll(background, input.Colors?.Keys.Any(name => DeckColor.Slot(name) == "tx1") == true);
+        }
+        else if (color)
+        {
+            backgrounds.UseDesignColor();
+        }
     }
 }

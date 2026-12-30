@@ -164,7 +164,7 @@ internal sealed class ChartBuilder
             C("scaling", Value("orientation", Type == "bar" && kind == "catAx" ? "maxMin" : "minMax")),
             Value("delete", 0),
             Value("axPos", place),
-            grid ? C("majorGridlines", C("spPr", A("ln", A("solidFill", A("srgbClr", At("val", "D9D9D9")))))) : null,
+            grid ? C("majorGridlines", C("spPr", A("ln", A("solidFill", A("schemeClr", At("val", "tx1"), A("alpha", At("val", 15_000))))))) : null,
             C("numFmt", At("formatCode", kind == "valAx" ? NumberFormat ?? "General" : "General"), At("sourceLinked", kind == "valAx" && NumberFormat is not null ? 0 : 1)),
             Value("majorTickMark", "none"),
             Value("minorTickMark", "none"),

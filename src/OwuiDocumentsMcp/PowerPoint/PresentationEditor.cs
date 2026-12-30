@@ -42,12 +42,44 @@ internal sealed partial class PresentationEditor
     private readonly string _language;
     private readonly bool _isBlank;
 
-    public PresentationEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, string language = "de-DE")
+    /// <param name="package">Die Vorlage. Ohne sie entsteht eine neue Präsentation.</param>
+    /// <param name="images">Bilder, die der Aufruf nennt.</param>
+    /// <param name="language">Sprache des Dokuments.</param>
+    /// <param name="isNarrow">Ob eine neue Präsentation das Format 4:3 bekommt statt 16:9.</param>
+    public PresentationEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, string language = "de-DE", bool isNarrow = false)
     {
         _isBlank = package is null;
-        _deck = new Presentation(package ?? Package.Load(Resource.Read("blank.pptx")));
+        _deck = new Presentation(package ?? Blank(isNarrow));
         _images = images ?? new Dictionary<string, byte[]>();
         _language = language;
+    }
+
+    /// <summary>
+    /// Die leere Grunddatei. Für 4:3 rücken die Platzhalter in der Breite zusammen, die Höhe ist in beiden Formaten
+    /// dieselbe. Schriftgrößen bleiben deshalb gleich.
+    /// </summary>
+    private static Package Blank(bool isNarrow)
+    {
+        var package = Package.Load(Resource.Read("blank.pptx"));
+        if (!isNarrow)
+        {
+            return package;
+        }
+
+        const long width = 9_144_000;
+        var deck = new Presentation(package);
+        foreach (var transform in deck.Layouts.SelectMany(layout => new[] { layout.Part, layout.Master }).Distinct().SelectMany(part => package.Tree(part).Descendants(A + "xfrm")))
+        {
+            foreach (var (node, name) in new[] { (transform.Element(A + "off"), "x"), (transform.Element(A + "ext"), "cx") })
+            {
+                node?.Set(name, node.Long(name) * width / deck.Width);
+            }
+        }
+
+        var size = deck.Root.Element(P + "sldSz")!;
+        size.Set("cx", width);
+        size.Set("type", "screen4x3");
+        return package;
     }
 
     private Package Package => _deck.Package;
@@ -62,11 +94,27 @@ internal sealed partial class PresentationEditor
     /// <summary>Ob im Text ein Schaubild als Codeblock steht. Dafür gibt es ein eigenes Argument.</summary>
     internal static bool HasDiagramBlock(string text) => DiagramBlock().IsMatch(text);
 
+    /// <summary>Der Text, den ein SVG zeichnet, gekürzt. Leer, wenn es keinen enthält oder Mermaid ist.</summary>
+    internal static string TextIn(string code)
+    {
+        if (!code.Contains("<svg", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        var texts = SvgText().Matches(code).Select(match => string.Join(' ', System.Net.WebUtility.HtmlDecode(Tag().Replace(match.Groups[1].Value, " ")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
+            .Where(text => text.Any(char.IsLetterOrDigit)).ToList();
+        return string.Join(", ", texts.Take(3).Select(text => $"\"{(text.Length > 40 ? text[..40] + "…" : text)}\"")) + (texts.Count > 3 ? " …" : "");
+    }
+
     public int SlideCount => _deck.Slides.Count;
 
     public bool HasPlaceholders => _deck.Tokens().Count > 0;
 
     public List<string> Warnings { get; } = [];
+
+    /// <summary>Was der Server von sich aus angepasst hat und was das Modell noch wissen sollte.</summary>
+    public List<string> Notes { get; } = [];
 
     // Vorbereitete Folien
 
@@ -213,7 +261,7 @@ internal sealed partial class PresentationEditor
     /// <param name="input">Der Inhalt der Folie.</param>
     /// <param name="number">Ihre Nummer in der fertigen Präsentation.</param>
     /// <returns>Ihr Eintrag in der Präsentation, vorerst am Ende.</returns>
-    public XElement Add(SlideInput input, int number)
+    public (string Part, XElement Entry) Add(SlideInput input, int number)
     {
         var parts = new List<string>();
         void Part(bool isGiven, string name)
@@ -280,7 +328,7 @@ internal sealed partial class PresentationEditor
             AddNotes(slide, input.Notes);
         }
 
-        return entry;
+        return (slide.Part, entry);
     }
 
     /// <summary>Eine Folie, an der sich etwas ändert.</summary>
@@ -917,6 +965,12 @@ internal sealed partial class PresentationEditor
 
     [GeneratedRegex(@"^\s*```\s*(mermaid|svg)\b", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex DiagramBlock();
+
+    [GeneratedRegex(@"<text\b[^>]*>(.*?)</text\s*>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex SvgText();
+
+    [GeneratedRegex("<[^>]*>")]
+    private static partial Regex Tag();
 
     [GeneratedRegex(@"\*\*(.+?)\*\*")]
     private static partial Regex Bold();

@@ -29,6 +29,8 @@ internal sealed class DocumentTools(
 
         Templates: `template` takes a name from list_templates or the id of a file from the user. When the user mentions a template, house style or a recurring document type, call list_templates first. Inspect a template before filling it, and pass every placeholder in `values`. Never invent missing facts, ask the user for them.
 
+        Redesigning a presentation: change its colors, fonts and background with `design`, single slides with change_backgrounds, and shapes with fill and font_color. Prefer design colors such as accent1, they keep charts, tables and shapes consistent. Keep titles, footers and slide numbers as the elements they are, and never draw text into a picture, nobody can edit it there. Never recolor or hide a logo. Leave the design of a house template as it is unless the user explicitly asks for another one.
+
         Afterwards: check the returned warnings and formula_errors and correct the file if needed. If you have vision, look at a new or changed presentation with view_slides and correct slides where text is cut off, overlaps or looks unbalanced, for example with change_shapes. Then show it: call display_file with the returned file_id as path if that tool exists, otherwise give the user the returned link.
         """;
 
@@ -138,14 +140,15 @@ internal sealed class DocumentTools(
             """
             Create a PowerPoint file with text, tables, native charts, images and diagrams, from a template, or as an edited copy.
 
-            The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
+            `design` sets colors, fonts and background of the whole presentation. The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
 
-            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `add_shapes` puts a new text box, table, chart, image or diagram on an existing slide. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
+            To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, colors, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `add_shapes` puts a new text box, card, line, arrow, table, chart, image or diagram on an existing slide. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
             """,
             async (input, token, cancel) =>
             {
                 var source = await TemplateAsync(token, input.Template, cancel);
                 var pictures = (input.Slides?.Select(slide => slide.Image) ?? []).Concat(input.AddShapes?.Select(shape => shape.Image) ?? [])
+                    .Append(input.Design?.Background?.Image).Concat(input.Slides?.Select(slide => slide.Background?.Image) ?? []).Concat(input.ChangeBackgrounds?.Select(background => background.Image) ?? [])
                     .OfType<string>().Where(image => image.Trim().Length > 0).Concat(NewPictures(input.ReplaceImages));
                 var images = await ImagesAsync(token, pictures, cancel);
                 var result = await RunAsync(() => DocumentService.CreatePptx(input, source, images, _options), cancel);

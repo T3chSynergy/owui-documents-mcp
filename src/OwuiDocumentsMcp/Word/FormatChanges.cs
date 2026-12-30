@@ -11,25 +11,6 @@ internal sealed partial class FormatChanges(WordEditor editor, IReadOnlyDictiona
 {
     private static readonly XNamespace W = Ns.W;
 
-    private static readonly Dictionary<string, string> Colors = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["black"] = "000000",
-        ["white"] = "FFFFFF",
-        ["red"] = "FF0000",
-        ["darkred"] = "C00000",
-        ["orange"] = "ED7D31",
-        ["yellow"] = "FFC000",
-        ["green"] = "00B050",
-        ["darkgreen"] = "385723",
-        ["blue"] = "0070C0",
-        ["darkblue"] = "002060",
-        ["purple"] = "7030A0",
-        ["gray"] = "7F7F7F",
-        ["grey"] = "7F7F7F",
-        ["auto"] = "auto",
-        ["automatic"] = "auto",
-    };
-
     /// <summary>Wortlaut, der formatiert werden sollte und nicht vorkommt.</summary>
     public List<string> NotFound { get; } = [];
 
@@ -151,10 +132,10 @@ internal sealed partial class FormatChanges(WordEditor editor, IReadOnlyDictiona
 
         if (!string.IsNullOrWhiteSpace(input.Color))
         {
-            var color = Colors.GetValueOrDefault(input.Color.Trim()) ?? input.Color.Trim().TrimStart('#').ToUpperInvariant();
-            yield return color == "auto" || Hex().IsMatch(color)
+            var color = input.Color.Trim().ToLowerInvariant() is "auto" or "automatic" ? "auto" : ColorNames.Hex(input.Color);
+            yield return color is not null
                 ? new XElement(W + "color", Value(color))
-                : throw new DocumentException($"{place}.color: '{input.Color}' is not a color. Use hex such as 'C00000' or one of: {string.Join(", ", Colors.Keys)}");
+                : throw new DocumentException($"{place}.color: '{input.Color}' is not a color. Use hex such as 'C00000' or one of: {string.Join(", ", ColorNames.All)}, auto");
         }
 
         if (input.Highlight is { } highlight)
@@ -278,7 +259,4 @@ internal sealed partial class FormatChanges(WordEditor editor, IReadOnlyDictiona
             properties.AddFirst(new XElement(W + "tblStyle", Value(style.Id)));
         }
     }
-
-    [GeneratedRegex("^[0-9A-F]{6}$")]
-    private static partial Regex Hex();
 }

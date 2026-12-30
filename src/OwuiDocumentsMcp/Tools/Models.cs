@@ -19,13 +19,96 @@ internal sealed class ShapeChangeInput : ShapeEditInput
     public required int Slide { get; init; }
 }
 
-internal sealed class ShapeAddInput
+/// <summary>Das Aussehen einer Form.</summary>
+internal class ShapeLookInput
+{
+    [Description("Fill of the shape: a design color such as accent1, background or text, which follows the design, hex such as 'C00000', or none")]
+    public string? Fill { get; init; }
+
+    [Description("Of the fill in percent. Less than 100 lets the background shine through")]
+    public double? Opacity { get; init; }
+
+    [Description("Outline or line, colors as for fill")]
+    public string? LineColor { get; init; }
+
+    [Description("In points")]
+    public double? LineWidth { get; init; }
+
+    [Description("For all text of the shape, colors as for fill")]
+    public string? FontColor { get; init; }
+
+    [Description("Font name, or heading or body for the fonts of the design")]
+    public string? Font { get; init; }
+
+    [Choices("left", "center", "right", "justify")]
+    public string? Align { get; init; }
+
+    [Choices("top", "middle", "bottom")]
+    public string? VerticalAlign { get; init; }
+}
+
+/// <summary>Der Hintergrund einer Folie.</summary>
+internal class BackgroundInput
+{
+    [Description("Design color or hex. none removes the slide's own background")]
+    public string? Color { get; init; }
+
+    [Description("Two or more colors, e.g. ['1B1030', '0A1020']")]
+    public List<string>? Gradient { get; init; }
+
+    [Description("Direction of the gradient in degrees: 90 top to bottom, 0 left to right")]
+    public double? Angle { get; init; }
+
+    [Description("File id of an uploaded or generated image. It fills the slide and is cropped, not distorted")]
+    public string? Image { get; init; }
+
+    [Description("SVG code with decoration only. Never with text, that belongs into the shapes of the slide")]
+    public string? Diagram { get; init; }
+
+    [Description("true hides logos and other shapes that come from layout and master")]
+    public bool? HideGraphics { get; init; }
+}
+
+internal sealed class BackgroundChangeInput : BackgroundInput
+{
+    [Description("Slides of the template file, such as '1' or '2,5-7'")]
+    [SelectionText]
+    public required string Slides { get; init; }
+}
+
+internal sealed class DesignInput
+{
+    [Description("New colors in hex by name: background, text, background2, text2, accent1 to accent6, link. Titles often use text2, charts accent1 onwards. For a dark design pass a dark background and a light text. Titles, text, footers, tables and charts follow by themselves, no change_shapes needed")]
+    public Dictionary<string, string>? Colors { get; init; }
+
+    public string? HeadingFont { get; init; }
+
+    public string? BodyFont { get; init; }
+
+    [Description("The same background for all slides, behind titles and text")]
+    public BackgroundInput? Background { get; init; }
+
+    [Description("Colors that are set directly and do not follow the design, e.g. {'009B74': 'accent1'}. The result of a color change lists them")]
+    public Dictionary<string, string>? ReplaceColors { get; init; }
+
+    [Description("Fonts that are set directly, e.g. {'Arial': 'body'}. The new value is a font name, heading or body")]
+    public Dictionary<string, string>? ReplaceFonts { get; init; }
+}
+
+internal sealed class ShapeAddInput : ShapeLookInput
 {
     [Description("Number of the slide in the template file")]
     public required int Slide { get; init; }
 
-    [Description("Text of a new text box, same format as `content` of a slide")]
+    [Description("Text of a new text box, same format as `content` of a slide. Together with `shape` the text inside it")]
     public string? Text { get; init; }
+
+    [Description("A drawn shape such as a card, a line or an arrow. Needs left, top, width and height. A line runs from the top left to the bottom right corner, with height 0 it is horizontal")]
+    [Choices("rectangle", "rounded_rectangle", "ellipse", "triangle", "diamond", "chevron", "block_arrow", "line", "arrow")]
+    public string? Shape { get; init; }
+
+    [Description("true puts it behind everything else on the slide, for example a colored area behind text")]
+    public bool Behind { get; init; }
 
     [Description("Rows of a new table, the first row is the header")]
     public List<List<object?>>? Table { get; init; }
@@ -50,7 +133,7 @@ internal sealed class ShapeAddInput
     [Description("In cm")]
     public double? Height { get; init; }
 
-    [Description("In points, for `text` and `table`")]
+    [Description("In points, for `text`, `shape` and `table`")]
     public double? FontSize { get; init; }
 }
 
@@ -66,7 +149,7 @@ internal sealed class SlideCopyInput
     public List<ShapeEditInput>? Changes { get; init; }
 }
 
-internal class ShapeEditInput
+internal class ShapeEditInput : ShapeLookInput
 {
     [Description("Name of the shape as shown by read_pptx, or its id if the name appears twice")]
     public required string Shape { get; init; }
@@ -338,6 +421,9 @@ internal sealed class SlideInput
 
     [Description("Speaker notes")]
     public string? Notes { get; init; }
+
+    [Description("Own background of this slide")]
+    public BackgroundInput? Background { get; init; }
 
     [Description("Existing slide this one follows. 0 for the very beginning, the end if left out")]
     public int? AfterSlide { get; init; }

@@ -18,6 +18,9 @@ internal sealed class SlidePainter : IDisposable
     /// <summary>Längste Seite in Pixeln. Mehr verkleinern viele Modelle wieder.</summary>
     private const float Longest = 1600;
 
+    /// <summary>Längste Seite, wenn nur Farben zu vergleichen sind.</summary>
+    private const float Smallest = 480;
+
     private const int MaxGroups = 20;
     private const int MaxHints = 10;
 
@@ -26,16 +29,28 @@ internal sealed class SlidePainter : IDisposable
 
     private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(15);
 
+    /// <summary>Unter diesem Kontrast ist Text kaum zu erkennen. Bewusst niedrig, damit zartes Grau in Vorlagen keine Meldung auslöst.</summary>
+    private const double BarelyVisible = 2;
+
+    /// <summary>Unter diesem Kontrast gilt nach WCAG auch großer Text als schlecht lesbar.</summary>
+    private const double HardlyReadable = 3;
+
+    private const string HardToRead = "hard to read: ";
+
     private readonly Presentation _deck;
     private readonly FontBook _fonts = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly float _scale;
+    private float _scale;
+    private double _minContrast = BarelyVisible;
     private readonly SKSize _size;
     private readonly List<string> _hints = [];
     private SKCanvas _canvas = null!;
     private Brush _brush = null!;
     private List<Sheet> _sheets = [];
     private int _number;
+
+    /// <summary>Beim Zeichnen als Bild: was schon gezeichnet ist, um Text mit dem zu vergleichen, was hinter ihm liegt.</summary>
+    private SKSurface? _surface;
 
     /// <summary>Beim Messen: je Form die Fläche in Punkt, die sie bedeckt.</summary>
     private List<(Shape Shape, SKRect Area)>? _seen;
@@ -67,8 +82,32 @@ internal sealed class SlidePainter : IDisposable
         using var surface = SKSurface.Create(info) ?? throw new DocumentException("The slide cannot be drawn.");
         surface.Canvas.Clear(SKColors.White);
         surface.Canvas.Scale(_scale);
-        Paint(number, surface.Canvas);
+        _surface = surface;
+        try
+        {
+            Paint(number, surface.Canvas);
+        }
+        finally
+        {
+            _surface = null;
+        }
+
         return (PictureConverter.Encode($"slide{number}", surface), [.. _hints]);
+    }
+
+    /// <summary>Text einer Folie, der sich kaum von dem abhebt, was hinter ihm liegt. Dafür genügt ein kleines Bild.</summary>
+    public IReadOnlyList<string> Unreadable(int number)
+    {
+        var scale = _scale;
+        (_scale, _minContrast) = (Smallest / Math.Max(_size.Width, _size.Height), HardlyReadable);
+        try
+        {
+            return [.. Draw(number).Hints.Where(hint => hint.StartsWith(HardToRead, StringComparison.Ordinal)).Select(hint => hint[HardToRead.Length..])];
+        }
+        finally
+        {
+            (_scale, _minContrast) = (scale, BarelyVisible);
+        }
     }
 
     /// <summary>
@@ -506,13 +545,59 @@ internal sealed class SlidePainter : IDisposable
             Mark(new SKRect(covered.Left, covered.Top - up, covered.Right, covered.Bottom + down));
         }
 
-        flow.Draw(_canvas, new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top)), columns, gap);
+        var place = new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top));
+        CompareColors(shape, flow.Colors(place, columns, gap));
+        flow.Draw(_canvas, place, columns, gap);
         // Ein Rahmen, der mit dem Text wächst, fällt nur auf, wenn der Text den Rand der Folie erreicht.
         var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
         if (flow.Height > space + Tolerance)
         {
             // Die Formen in der Zeichnung eines SmartArt haben keine Namen.
             Hint($"the text of {(shape.Name.Length > 0 ? $"\"{shape.Name}\"" : "a SmartArt box")} needs {Cm(flow.Height)} cm height, but there is room for {Cm(space)} cm");
+        }
+    }
+
+    /// <summary>Vergleicht die Schriftfarbe mit dem, was an derselben Stelle schon gezeichnet ist.</summary>
+    private void CompareColors(Shape shape, IEnumerable<(SKRect Area, SKColor Color, int Letters)> parts)
+    {
+        if (_surface?.PeekPixels() is not { } pixels)
+        {
+            return;
+        }
+
+        using (pixels)
+        {
+            var (all, bad) = (0, 0);
+            var worst = (Contrast: double.MaxValue, Text: SKColors.Black, Back: SKColors.White);
+            foreach (var (area, color, letters) in parts.Take(400))
+            {
+                var seen = _canvas.TotalMatrix.MapRect(area);
+                var points = (from x in Enumerable.Range(0, 4)
+                              from y in Enumerable.Range(0, 3)
+                              let left = (int)(seen.Left + ((x + 0.5f) * seen.Width / 4))
+                              let up = (int)(seen.Top + ((y + 0.5f) * seen.Height / 3))
+                              where left >= 0 && up >= 0 && left < pixels.Width && up < pixels.Height
+                              select pixels.GetPixelColor(left, up)).ToList();
+                if (points.Count == 0)
+                {
+                    continue; // Neben der Folie.
+                }
+
+                // Hinter Text auf einem Foto liegen viele Farben. Es zählt der mittlere Kontrast, nicht die ungünstigste Stelle.
+                var (contrast, text, back) = points.Select(back => (Text: Brush.Mix(back, color.WithAlpha(255), color.Alpha / 255f), Back: back))
+                    .Select(pair => (DeckColor.Contrast(pair.Text, pair.Back), pair.Text, pair.Back)).OrderBy(entry => entry.Item1).ElementAt(points.Count / 2);
+                all += letters;
+                if (contrast < _minContrast)
+                {
+                    bad += letters;
+                    worst = contrast < worst.Contrast ? (contrast, text, back) : worst;
+                }
+            }
+
+            if (bad * 2 > all)
+            {
+                Hint($"{HardToRead}{(shape.Name.Length > 0 ? $"\"{shape.Name}\"" : "a SmartArt box")} with text {DeckColor.Hex(worst.Text)} on {DeckColor.Hex(worst.Back)}");
+            }
         }
     }
 

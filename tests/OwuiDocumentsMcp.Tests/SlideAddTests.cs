@@ -321,11 +321,12 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
         call["template"] = template;
         await server.RefuseAsync("create_pptx", call, "add_shapes[0]: slide 1 has no free area of 8.5 × 4.8 cm for the chart. Pass left, top, width and height");
 
-        // Das Modell darf etwas überdecken, erfährt es aber. Auch was über den Rand der Folie reicht.
+        // Das Modell darf etwas überdecken, erfährt es aber. Auch was über den Rand der Folie reicht. Liegt das Neue ganz auf
+        // einer leeren Fläche, ist sie eine Karte dafür (DesignTests), hier ragt es links heraus.
         var (result, answer) = await EditAsync(template, """
             {
               "add_shapes": [
-                {"slide": 1, "chart": CHART, "left": 4, "top": 6, "width": 10, "height": 6},
+                {"slide": 1, "chart": CHART, "left": 0.5, "top": 6, "width": 10, "height": 6},
                 {"slide": 1, "text": "Rand", "left": 30, "top": 1, "width": 8}
               ]
             }
@@ -338,7 +339,7 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
                 $"Slide 1: \"{NameIn(added[1])}\" reaches beyond the slide of 33.9 × 19.1 cm.",
             ],
             warnings);
-        Assert.Equal(new Box(4 * Cm, 6 * Cm, 10 * Cm, 6 * Cm), BoxOf(result, 1, NameIn(added[0])));
+        Assert.Equal(new Box(Cm / 2, 6 * Cm, 10 * Cm, 6 * Cm), BoxOf(result, 1, NameIn(added[0])));
     }
 
     [Fact]
@@ -518,7 +519,7 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
     }
 
     [Theory]
-    [InlineData("""{"slide": 1}""", "add_shapes[0] adds nothing. Pass one of text, table, chart, image or diagram.")]
+    [InlineData("""{"slide": 1}""", "add_shapes[0] adds nothing. Pass one of text, shape, table, chart, image or diagram.")]
     [InlineData("""{"slide": 1, "text": "a", "table": [["b"]]}""", "add_shapes[0] has text and table. Each entry adds one element")]
     [InlineData("""{"slide": 3, "text": "a"}""", "add_shapes[0].slide: 3 is out of range. There are 2 slides.")]
     [InlineData("""{"slide": 1, "table": [[]]}""", "add_shapes[0].table has no cells.")]
@@ -526,7 +527,7 @@ public sealed class SlideAddTests(ServerFixture server) : IClassFixture<ServerFi
     [InlineData("""{"slide": 1, "text": "a", "left": 900, "top": 1}""", "add_shapes[0].left must be between -500 and 500 cm.")]
     [InlineData("""{"slide": 1, "text": "a", "width": 0}""", "add_shapes[0].width must be between 0.1 and 500 cm.")]
     [InlineData("""{"slide": 1, "text": "a", "font_size": 0}""", "add_shapes[0].font_size must be between 1 and 400 points.")]
-    [InlineData("""{"slide": 1, "diagram": "flowchart LR\n A --> B", "font_size": 12}""", "add_shapes[0].font_size goes with text and table, not with diagram.")]
+    [InlineData("""{"slide": 1, "diagram": "flowchart LR\n A --> B", "font_size": 12}""", "add_shapes[0].font_size goes with text, shape and table, not with diagram.")]
     [InlineData("""{"slide": 1, "text": "```mermaid\nflowchart LR\n A --> B\n```"}""", "add_shapes[0]: pass the Mermaid or SVG code in `diagram`, not in text.")]
     [InlineData("""{"slide": 1, "diagram": "kein Schaubild"}""", "diagram")]
     public async Task Mistakes_are_explained(string shape, string hint)

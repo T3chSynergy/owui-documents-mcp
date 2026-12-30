@@ -227,11 +227,22 @@ internal sealed class CreatePptxInput
     [Description(Describe.Replace)]
     public Dictionary<string, string>? Replace { get; init; }
 
-    [Description("Change the position, size, text, font size, chart data or table cells of existing shapes, or delete them")]
+    [Description("Change colors, fonts and background of the whole presentation. Everything that uses the design follows, also charts and tables. "
+        + "Keep the design of a template from list_templates unless the user asks for another one")]
+    public DesignInput? Design { get; init; }
+
+    [Description("Only for a new presentation without `template`. A template brings its own size")]
+    [Choices("16:9", "4:3")]
+    public string? SlideSize { get; init; }
+
+    [Description("Change the position, size, text, colors, font, chart data or table cells of existing shapes, or delete them")]
     public List<ShapeChangeInput>? ChangeShapes { get; init; }
 
-    [Description("New elements on existing slides. Each entry adds one text box, table, chart, image or diagram")]
+    [Description("New elements on existing slides. Each entry adds one text box, drawn shape, table, chart, image or diagram")]
     public List<ShapeAddInput>? AddShapes { get; init; }
+
+    [Description("Own backgrounds for single existing slides. For all slides use design.background")]
+    public List<BackgroundChangeInput>? ChangeBackgrounds { get; init; }
 
     [Description("Duplicate existing slides with everything on them")]
     public List<SlideCopyInput>? CopySlides { get; init; }
