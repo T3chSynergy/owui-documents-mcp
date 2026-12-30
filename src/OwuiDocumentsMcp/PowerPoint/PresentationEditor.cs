@@ -45,41 +45,12 @@ internal sealed partial class PresentationEditor
     /// <param name="package">Die Vorlage. Ohne sie entsteht eine neue Präsentation.</param>
     /// <param name="images">Bilder, die der Aufruf nennt.</param>
     /// <param name="language">Sprache des Dokuments.</param>
-    /// <param name="isNarrow">Ob eine neue Präsentation das Format 4:3 bekommt statt 16:9.</param>
-    public PresentationEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, string language = "de-DE", bool isNarrow = false)
+    public PresentationEditor(Package? package, IReadOnlyDictionary<string, byte[]>? images = null, string language = "de-DE")
     {
         _isBlank = package is null;
-        _deck = new Presentation(package ?? Blank(isNarrow));
+        _deck = new Presentation(package ?? Package.Load(Resource.Read("blank.pptx")));
         _images = images ?? new Dictionary<string, byte[]>();
         _language = language;
-    }
-
-    /// <summary>
-    /// Die leere Grunddatei. Für 4:3 rücken die Platzhalter in der Breite zusammen, die Höhe ist in beiden Formaten
-    /// dieselbe. Schriftgrößen bleiben deshalb gleich.
-    /// </summary>
-    private static Package Blank(bool isNarrow)
-    {
-        var package = Package.Load(Resource.Read("blank.pptx"));
-        if (!isNarrow)
-        {
-            return package;
-        }
-
-        const long width = 9_144_000;
-        var deck = new Presentation(package);
-        foreach (var transform in deck.Layouts.SelectMany(layout => new[] { layout.Part, layout.Master }).Distinct().SelectMany(part => package.Tree(part).Descendants(A + "xfrm")))
-        {
-            foreach (var (node, name) in new[] { (transform.Element(A + "off"), "x"), (transform.Element(A + "ext"), "cx") })
-            {
-                node?.Set(name, node.Long(name) * width / deck.Width);
-            }
-        }
-
-        var size = deck.Root.Element(P + "sldSz")!;
-        size.Set("cx", width);
-        size.Set("type", "screen4x3");
-        return package;
     }
 
     private Package Package => _deck.Package;
@@ -673,8 +644,16 @@ internal sealed partial class PresentationEditor
             Warnings.Add($"{slide.Label}: the text is too long for its box ({lines.Count} lines). Shorten or split it.");
         }
 
-        properties.Elements().Where(node => node.Name.LocalName is "noAutofit" or "normAutofit").Remove();
-        properties.Place(new XElement(A + "normAutofit", new XAttribute("fontScale", Math.Max((int)(scale * 100), 50) * 1000)), BodyOrder);
+        ScaleText(properties, Math.Max((int)(scale * 100), 50) / 100.0);
+    }
+
+    /// <summary>Zeigt Text kleiner an, ohne seine Schriftgrößen zu ändern. So macht es auch PowerPoint.</summary>
+    /// <param name="body">Die Eigenschaften des Textes.</param>
+    /// <param name="scale">Der Anteil an der eigentlichen Größe.</param>
+    internal static void ScaleText(XElement body, double scale)
+    {
+        body.Elements().Where(node => node.Name.LocalName is "noAutofit" or "normAutofit" or "spAutoFit").Remove();
+        body.Place(new XElement(A + "normAutofit", new XAttribute("fontScale", (int)Math.Round(scale * 100) * 1000)), BodyOrder);
     }
 
     /// <summary>Geschätzte Höhe des Textes in Punkt.</summary>

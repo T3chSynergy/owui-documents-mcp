@@ -144,6 +144,8 @@ internal sealed class DocumentTools(
 
             To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, colors, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `add_shapes` puts a new text box, card, line, arrow, table, chart, image or diagram on an existing slide. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
 
+            `slide_size` with `template` converts an existing presentation to 16:9 or 4:3. Do it in a call of its own, look at every slide of the new file with view_slides, and then rearrange crowded slides with change_shapes.
+
             `pdf` exports as PDF. Do it last, when the presentation is checked and finished. Word and Excel files cannot be exported.
             """,
             async (input, token, cancel) =>

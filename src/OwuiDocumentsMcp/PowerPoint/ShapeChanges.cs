@@ -216,7 +216,7 @@ internal sealed class ShapeChanges(PresentationEditor editor)
     ];
 
     /// <summary>Eine Gruppe ohne eigene Angabe liegt dort, wo ihre Teile liegen.</summary>
-    private static Box Around(Shape group)
+    internal static Box Around(Shape group)
     {
         var boxes = Shape.In(group.Node).Select(shape => shape.OwnBox).OfType<Box>().ToList();
         if (boxes.Count == 0)
@@ -310,14 +310,14 @@ internal sealed class ShapeChanges(PresentationEditor editor)
     }
 
     /// <summary>Eine Linie läuft von einer Ecke ihrer Fläche zur gegenüberliegenden, je nach Spiegelung und Drehung.</summary>
-    private static ((double X, double Y) Start, (double X, double Y) End) Ends(XElement transform, Box box)
+    internal static ((double X, double Y) Start, (double X, double Y) End) Ends(XElement transform, Box box)
     {
         var half = Turn((transform.Flag("flipH") ? -box.Width : box.Width) / 2.0, (transform.Flag("flipV") ? -box.Height : box.Height) / 2.0, transform.Long("rot") / 60_000.0);
         var (x, y) = (box.Left + (box.Width / 2.0), box.Top + (box.Height / 2.0));
         return ((x - half.X, y - half.Y), (x + half.X, y + half.Y));
     }
 
-    private static void Pull(XElement line, XElement transform, (double X, double Y) start, (double X, double Y) end)
+    internal static void Pull(XElement line, XElement transform, (double X, double Y) start, (double X, double Y) end)
     {
         var size = Turn(end.X - start.X, end.Y - start.Y, -transform.Long("rot") / 60_000.0);
         var (width, height) = ((long)Math.Round(Math.Abs(size.X)), (long)Math.Round(Math.Abs(size.Y)));

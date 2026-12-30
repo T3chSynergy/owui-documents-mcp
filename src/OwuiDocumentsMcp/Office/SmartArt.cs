@@ -179,7 +179,8 @@ internal sealed partial class SmartArt
 
     // Zeichnung
 
-    private string? DrawingPart()
+    /// <summary>Der Teil mit der fertigen Zeichnung.</summary>
+    public string? DrawingPart()
     {
         var id = _data.Root.Descendants().FirstOrDefault(node => node.Name.LocalName == "dataModelExt")?.Get("relId");
         return _package.Relation(_owner, id) is { IsExternal: false, Kind: "diagramDrawing" } relation && _package.Contains(relation.Target) ? relation.Target : null;

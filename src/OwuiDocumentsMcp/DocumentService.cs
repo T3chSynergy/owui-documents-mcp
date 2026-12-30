@@ -499,7 +499,7 @@ internal static class DocumentService
             || !string.IsNullOrWhiteSpace(input.DeleteSlides) || !string.IsNullOrWhiteSpace(input.SlideOrder) || slides.Exists(slide => slide.AfterSlide is not null)
             || input.ChangeBackgrounds is { Count: > 0 };
         var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
-        if (slides.Count == 0 && !fills && !changesSlides && (input.Design is null || source is null))
+        if (slides.Count == 0 && !fills && !changesSlides && ((input.Design is null && input.SlideSize is null) || source is null))
         {
             if (input.Pdf && source is not null)
             {
@@ -509,7 +509,7 @@ internal static class DocumentService
                 return only;
             }
 
-            throw new DocumentException("Pass `slides`, or together with `template` for example `design`, `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`. To export an existing presentation, pass `template` and `pdf`.");
+            throw new DocumentException("Pass `slides`, or together with `template` for example `design`, `slide_size`, `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`. To export an existing presentation, pass `template` and `pdf`.");
         }
 
         ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
@@ -519,13 +519,7 @@ internal static class DocumentService
             throw new DocumentException("Changes to existing slides do not go with keep_template_slides=false.");
         }
 
-        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language, input.SlideSize == "4:3");
-        if (source is not null && input.SlideSize is { } format && Math.Abs((editor.Deck.Width / (double)editor.Deck.Height) - (format == "4:3" ? 4 / 3.0 : 16 / 9.0)) > 0.02)
-        {
-            throw new DocumentException($"slide_size: the template has slides of {Box.Cm(editor.Deck.Width)} × {Box.Cm(editor.Deck.Height)} cm, and this tool cannot change the size of an existing presentation. "
-                + "In PowerPoint this is Design > Slide Size. Or create the presentation without `template`, or use a template with the wanted size.");
-        }
-
+        var editor = new PresentationEditor(source is null ? null : Prepare(source, OfficeKind.Pptx), images, options.Language);
         var values = new Values(input.Values);
         var notes = new List<string>();
         Dictionary<string, int> replaced = [];
@@ -553,6 +547,12 @@ internal static class DocumentService
 
         var places = SlideOrder.Plan(
             editor.SlideCount, input.DeleteSlides, input.SlideOrder, [.. slides.Select(slide => slide.AfterSlide), .. copies.Select(copy => copy.AfterSlide ?? copy.Slide)], slides.Count);
+        if (input.SlideSize is { } size)
+        {
+            // Vor allen anderen Änderungen, damit sich deren Maße schon auf das neue Format beziehen.
+            Resize(editor, size, source, old => places.FindIndex(place => place.Old == old) + 1 is var number and > 0 ? PresentationEditor.SlideState.LabelOf(number, old) : null, notes);
+        }
+
         var arrangement = editor.Arrangement();
         var design = new DeckDesign(editor);
         var backgrounds = new Backgrounds(editor, design);
@@ -686,6 +686,38 @@ internal static class DocumentService
         result.Note("notes", notes.Concat(editor.Notes).Distinct());
         result.Note("warnings", editor.Warnings.Distinct());
         return result;
+    }
+
+    /// <param name="editor">Die Präsentation.</param>
+    /// <param name="format">16:9 oder 4:3.</param>
+    /// <param name="source">Die Vorlage. Ohne sie ist die Präsentation neu und noch leer.</param>
+    /// <param name="label">Wie Meldungen eine Folie nennen.</param>
+    /// <param name="notes">Nimmt Hinweise auf.</param>
+    private static void Resize(PresentationEditor editor, string format, Source? source, Func<int, string?> label, List<string> notes)
+    {
+        var (deck, wide) = (editor.Deck, format == "4:3" ? 4 / 3.0 : 16 / 9.0);
+        if (Math.Abs((deck.Width / (double)deck.Height) - wide) < 0.02)
+        {
+            if (source is not null)
+            {
+                notes.Add($"The slides already are {format}, {Box.Cm(deck.Width)} × {Box.Cm(deck.Height)} cm.");
+            }
+
+            return;
+        }
+
+        var width = (long)Math.Round(deck.Height * wide);
+        if (source is null)
+        {
+            new SlideResize(deck).Apply(width);
+            return;
+        }
+
+        new ResizeCheck(editor).Apply(width, label);
+        if (source.Template is { } template)
+        {
+            notes.Add($"The prepared template \"{template.Name}\" has another slide size. If the user did not ask for {format}, create the file again without `slide_size`.");
+        }
     }
 
     private static void AddPdf(DocumentResult result, Presentation deck, string title)

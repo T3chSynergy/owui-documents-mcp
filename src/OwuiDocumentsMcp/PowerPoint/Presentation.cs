@@ -122,7 +122,7 @@ internal sealed class Presentation
 
     public XElement Root { get; }
 
-    public long Width { get; }
+    public long Width { get; private set; }
 
     public long Height { get; }
 
@@ -143,6 +143,18 @@ internal sealed class Presentation
     /// <summary>Nummern der Folien zu einer Auswahl wie "3", "2-5" oder "1,4-6". Ohne Auswahl sind es alle.</summary>
     public List<int> Select(string? wanted) =>
         string.IsNullOrWhiteSpace(wanted) ? [.. Enumerable.Range(1, Slides.Count)] : Selection.Parse(wanted, Slides.Count, "slides", "slides");
+
+    /// <summary>Trägt die neue Breite der Folien ein. Was darauf steht, bleibt, wo es ist.</summary>
+    public void Resize(long width)
+    {
+        Width = width;
+        if (Root.Element(Ns.P + "sldSz") is { } size)
+        {
+            size.Set("cx", width);
+            // PowerPoint nennt so nur Folien, die auf den Punkt so groß sind.
+            size.Set("type", (width, Height) == (9_144_000, 6_858_000) ? "screen4x3" : null);
+        }
+    }
 
     private string? Target(string part, XElement node) =>
         Package.Relation(part, node.Get(Ns.R + "id")) is { IsExternal: false } relation && Package.Contains(relation.Target) ? relation.Target : null;

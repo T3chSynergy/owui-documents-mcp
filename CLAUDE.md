@@ -54,6 +54,9 @@ Entscheidungen, die man dem Code nicht ansieht:
 - Folien zeichnet der Server mit eigenem Code. LibreOffice müsste auf dem Server installiert sein, und die freie
   Bibliothek ShapeCrawler lässt Hintergründe aus Layout und Master weg. Kann der Code etwas nicht zeichnen, sagt er es dem
   Modell, statt es wegzulassen.
+- Beim Wechsel des Folienformats bleibt die Höhe, nur die Breite ändert sich. So passen Schriftgrößen und Abstände von
+  oben nach unten weiter. Was auf einem Bild oder einer Karte liegt, rechnet `SlideResize` mit dieser Fläche um, sonst
+  verrutschten Markierungen und Logos.
 - Schriften nennt der Server dem System so, wie sie im Dokument stehen. Unter Linux antwortet die Schriftverwaltung
   für Calibri oder Arial mit freien Schriften derselben Maße, das Docker-Image bringt sie mit. Windows führt
   „Calibri Light“ als Schnitt von Calibri, deshalb sucht `FontBook` solche Namen in der Familie. Fehlt eine Schrift,

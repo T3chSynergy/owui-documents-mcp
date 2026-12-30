@@ -30,6 +30,9 @@ internal sealed class TablePainter(Brush brush, FontBook fonts, Sheet sheet, XEl
         ["{93296810-A885-4BE3-A3E7-6D5BEEA58F35}"] = "accent6",
     };
 
+    /// <summary>Das Wort, das am weitesten über seine Zelle hinausragt.</summary>
+    public (string Word, float Share)? Broken { get; private set; }
+
     /// <summary>Zeichnet die Tabelle ab der linken oberen Ecke und liefert ihre tatsächliche Höhe.</summary>
     public float Draw(XElement table)
     {
@@ -140,6 +143,11 @@ internal sealed class TablePainter(Brush brush, FontBook fonts, Sheet sheet, XEl
         var lists = new[] { body.Element(Ns.A + "lstStyle") }.Concat(cell.Parts.Select(part => TextStyle.Defaults(part.Node.Element(Ns.A + "tcTxStyle")))).Append(texts).OfType<XElement>().ToList();
         cell.IsTurned = cell.Properties?.Get("vert") is "vert" or "vert270" or "eaVert";
         cell.Text = new TextFlow(fonts, body, new TextStyle(sheet.Theme, lists, slide), cell.IsTurned ? float.PositiveInfinity : width - cell.Inset.Left - cell.Inset.Right);
+        if (cell.Text.Broken is { } word && word.Share < (Broken?.Share ?? 1))
+        {
+            Broken = word;
+        }
+
         cell.Needed = (cell.IsTurned ? cell.Text.Width : cell.Text.Height) + cell.Inset.Top + cell.Inset.Bottom;
     }
 
