@@ -91,18 +91,24 @@ internal sealed partial record OfficeFile(string Name, OfficeKind Kind, Package 
     }
 
     /// <summary>Ein erlaubter Dateiname mit der passenden Endung.</summary>
-    public static string OutputName(string name, OfficeKind kind)
+    public static string OutputName(string name, OfficeKind kind) => OutputName(name, kind.Extension());
+
+    public static string OutputName(string name, string extension)
     {
-        var plain = OfficeExtension().Replace(NotAllowed().Replace(name, " ").Trim(), "");
+        var plain = OutputExtension().Replace(NotAllowed().Replace(name, " ").Trim(), "");
         plain = string.Join(' ', plain.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim(' ', '.');
         plain = plain.Length > 120 ? plain[..120] : plain;
-        return $"{(plain.Length > 0 ? plain : "document")}.{kind.Extension()}";
+        return $"{(plain.Length > 0 ? plain : "document")}.{extension}";
     }
 
     public static bool HasOfficeName(string name) => OfficeExtension().IsMatch(name);
 
     [GeneratedRegex(@"\.(docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|potm|ppsx)$", RegexOptions.IgnoreCase)]
     private static partial Regex OfficeExtension();
+
+    /// <summary>Ein Modell nennt beim PDF-Export oft schon den Namen mit Endung.</summary>
+    [GeneratedRegex(@"\.(docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|potm|ppsx|pdf)$", RegexOptions.IgnoreCase)]
+    private static partial Regex OutputExtension();
 
     [GeneratedRegex("[\\x00-\\x1f\\x7f<>:\"/\\\\|?*]+")]
     private static partial Regex NotAllowed();

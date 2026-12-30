@@ -261,6 +261,9 @@ internal sealed class CreatePptxInput
     [Description("Keep the existing slides of the template. Decided automatically if left out")]
     public bool? KeepTemplateSlides { get; init; }
 
+    [Description("true also stores the presentation as PDF, only if the user wants one. To export a finished presentation pass only filename, template and pdf")]
+    public bool Pdf { get; init; }
+
     [Description("Title in the file properties")]
     public string? Title { get; init; }
 }

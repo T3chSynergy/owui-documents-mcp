@@ -23,14 +23,16 @@ mit Docker.
   Server trägt sie ins Design der Datei ein. Diagramme, Tabellen und Texte wechseln mit und bleiben bearbeitbar. Einzelne
   Folien bekommen auf Wunsch einen eigenen Hintergrund, Formen eine eigene Farbe. Neue Präsentationen sind im Format 16:9
   oder 4:3.
+- **Als PDF ausgeben.** Auf Wunsch legt der Server zur Präsentation ein PDF ab, auch von einer vorhandenen Datei. Text
+  lässt sich darin suchen und kopieren, Links funktionieren. PowerPoint braucht der Server dafür nicht.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
 - **Vorhandene Dateien bearbeiten.** In Word ergänzt, ersetzt, verschiebt, löscht und formatiert das Modell einzelne
   Absätze, Tabellenzeilen und Bilder und setzt Fußnoten. In Excel ändert es Zellen, fügt Zeilen, Spalten und Blätter
   ein oder löscht sie, und alle Formeln, Diagramme und Regeln passen sich an. In PowerPoint ordnet, verdoppelt und
   löscht es Folien, ändert einzelne Formen und Tabellen und setzt neue Textfelder, Karten, Pfeile, Tabellen, Diagramme
-  und Bilder auf eine vorhandene Folie. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word. Neuer Text sieht
-  aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und Animationen. Das Ergebnis
-  ist immer eine neue Datei, das Original bleibt unverändert.
+  und Bilder auf eine vorhandene Folie. Zahlen in Diagrammen und Felder in SmartArt ändert es in PowerPoint und Word.
+  Neuer Text sieht aus wie seine Umgebung. Alles andere bleibt, wie es war, auch Kommentare, Querverweise und
+  Animationen. Das Ergebnis ist immer eine neue Datei, das Original bleibt unverändert.
 - **Word-Dokumente gemeinsam überarbeiten.** Auf Wunsch markiert das Modell seine Änderungen als Überarbeitung, die man
   in Word einzeln annimmt oder ablehnt. Überarbeitungen, die schon im Dokument stehen, nimmt es an oder lehnt sie ab,
   alle auf einmal oder Absatz für Absatz. Es liest Kommentare, beantwortet sie und schreibt eigene an den Rand.
@@ -198,7 +200,11 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   Farben und Rahmen, verbundene Zellen, bedingte Formate, Eingaberegeln und Namen legt das Modell nicht an. Es sortiert
   nicht und kopiert kein Blatt. Ein vorhandenes Diagramm löscht es nur zusammen mit seinem Blatt.
 - **Mehrere Dateien:** Folien, Blätter oder Kapitel aus einer zweiten Datei übernimmt das Modell nicht. Es liest sie und
-  schreibt sie neu. Eine Ausgabe als PDF gibt es nicht.
+  schreibt sie neu.
+- **PDF:** Es entsteht aus derselben Zeichnung wie die Folienbilder, für sie gilt also dasselbe wie unter „Folien als
+  Bild“. Fehlende Schriften und nicht gezeichnete Elemente nennt der Server dem Modell. Für ein PDF, das genau wie in
+  PowerPoint aussieht, exportiert man dort. Ausgeblendete Folien, Notizen und Links auf andere Folien fehlen im PDF. Word-
+  und Excel-Dateien gibt der Server nicht als PDF aus.
 - Jede Änderung ergibt eine neue Datei in Open WebUI. Nach mehreren Korrekturen liegen dort auch die Zwischenstände.
 - Neue Kommentare und markierte Änderungen gibt es nur in Word. In Excel und PowerPoint liest das Modell Kommentare,
   schreibt aber keine.

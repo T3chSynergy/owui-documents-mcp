@@ -143,6 +143,8 @@ internal sealed class DocumentTools(
             `design` sets colors, fonts and background of the whole presentation. The first slide with only title and subtitle becomes the title slide. Use at most two of content, content_right, table, chart, image and diagram per slide, and about six short points of text.
 
             To edit an existing presentation, pass it as `template` and read it with read_pptx first. `slides` with `after_slide` adds slides, `delete_slides` and `slide_order` arrange them, `copy_slides` duplicates them, for example to repeat a well-made slide with other content. `change_shapes` moves, resizes, colors, rewrites or deletes single shapes and changes chart data, table cells and SmartArt boxes in place. `add_shapes` puts a new text box, card, line, arrow, table, chart, image or diagram on an existing slide. `replace` changes words everywhere. All slide numbers in a call mean the file as read_pptx shows it. All the rest stays untouched.
+
+            `pdf` exports as PDF. Do it last, when the presentation is checked and finished. Word and Excel files cannot be exported.
             """,
             async (input, token, cancel) =>
             {
@@ -260,21 +262,34 @@ internal sealed class DocumentTools(
 
     private async Task<string> StoreAsync(string token, string filename, OfficeKind kind, DocumentResult result, CancellationToken cancel)
     {
-        var name = OfficeFile.OutputName(filename, kind);
-        var id = await openWebUi.UploadAsync(token, name, result.Data, kind.MimeType(), cancel);
-        var answer = new JsonObject
+        async Task<JsonObject> Upload(byte[] data, string extension, string mimeType)
         {
-            ["file_id"] = id,
-            ["filename"] = name,
-            ["link"] = $"[{name.Replace('[', '(').Replace(']', ')')}]({openWebUi.Link(id)})",
-        };
+            var name = OfficeFile.OutputName(filename, extension);
+            var id = await openWebUi.UploadAsync(token, name, data, mimeType, cancel);
+            return new JsonObject
+            {
+                ["file_id"] = id,
+                ["filename"] = name,
+                ["link"] = $"[{name.Replace('[', '(').Replace(']', ')')}]({openWebUi.Link(id)})",
+            };
+        }
+
+        Task<JsonObject> UploadPdf() => Upload(result.Pdf!, "pdf", "application/pdf");
+
+        var answer = result.IsPdfOnly ? await UploadPdf() : await Upload(result.Data, kind.Extension(), kind.MimeType());
+        if (result.Pdf is not null && !result.IsPdfOnly)
+        {
+            answer["pdf"] = await UploadPdf();
+        }
+
+        var id = (string)answer["file_id"]!;
         foreach (var (key, value) in result.Details)
         {
             answer[key] = value?.DeepClone();
         }
 
-        var check = kind == OfficeKind.Pptx ? $"If you have vision, check the look first with view_slides(file='{id}'). " : "";
-        answer["next_step"] = $"{check}Show the file: display_file(path='{id}') if available, otherwise give the link.";
+        var check = kind == OfficeKind.Pptx && !result.IsPdfOnly ? $"If you have vision, check the look first with view_slides(file='{id}'). " : "";
+        answer["next_step"] = $"{check}Show the file: display_file(path='{id}') if available, otherwise give the link.{(answer.ContainsKey("pdf") ? " Give the link of the PDF too. After a correction export it again." : "")}";
         return answer.ToJsonString(Readable);
     }
 }
