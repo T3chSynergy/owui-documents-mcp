@@ -161,8 +161,9 @@ public sealed class SlideSizeTests(ServerFixture server) : IClassFixture<ServerF
         var text = string.Join(' ', Enumerable.Repeat("Ein Satz mit einigen Wörtern.", 9));
         var deck = Deck(
             Form("Voll", "{2|4|12|6}", text: text),
-            Form("Breit", "{2|4|5.6|2}", text: "Zusammenfassung"),
-            Form("Wächst", "{2|4|10|2.6}", text: "Dieser Text steht in einem Rahmen, der mit ihm wächst und darunter liegt gleich das nächste Feld", body: "<a:spAutoFit/>") + Form("Darunter", "{2|6.8|10|2}", id: 10),
+            // Wort und Wortpaare passen vorher mit jeder Ersatzschrift in eine Zeile und danach mit keiner.
+            Form("Breit", "{2|4|8.7|2}", text: "Mitarbeiterversammlung"),
+            Form("Wächst", "{2|4|9|2}", text: "Mitarbeiter Versammlung Mitarbeiter Versammlung", body: "<a:spAutoFit/>") + Form("Darunter", "{2|6.2|9|2}", id: 10),
             Form("Gelöscht", "{2|4|12|6}", text: text));
         var (now, answer) = await ConvertAsync(deck, more: """, "delete_slides": "4" """);
 
@@ -175,7 +176,7 @@ public sealed class SlideSizeTests(ServerFixture server) : IClassFixture<ServerF
         Assert.DoesNotContain(painter.Texts, entry => entry.Broken is not null);
         var warnings = Texts(answer, "warnings");
         Assert.Contains("Slide 3: \"Wächst\" and \"Darunter\" now overlap.", warnings, StringComparison.Ordinal);
-        Assert.True(Find(now, "Wächst", 3).OwnBox!.Value.Height > 2.6 * 360_000);
+        Assert.True(Find(now, "Wächst", 3).OwnBox!.Value.Height > 2 * 360_000);
         Assert.DoesNotContain("Gelöscht", notes + warnings, StringComparison.Ordinal);
 
         // Mehr als 30 % kleiner macht der Server Text nicht. Dann erfährt das Modell, was nicht passt.
