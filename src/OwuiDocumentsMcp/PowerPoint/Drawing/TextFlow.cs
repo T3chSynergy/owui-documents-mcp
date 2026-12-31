@@ -86,6 +86,9 @@ internal sealed partial class TextFlow
 
     public float Width { get; }
 
+    /// <summary>Das Wort, das am weitesten über die Zeile hinausragt und deshalb mitten darin umbricht, und welcher Anteil davon passt.</summary>
+    public (string Word, float Share)? Broken { get; private set; }
+
     /// <summary>Arabisch und Hebräisch. Die Reihenfolge der Zeichen stimmt dann nicht.</summary>
     public bool HasRightToLeft => _lines.Exists(line => line.Parts.Exists(part => part.Text.Any(letter => letter is >= '\u0590' and <= '\u08FF')));
 
@@ -504,6 +507,11 @@ internal sealed partial class TextFlow
 
                 if (width > limit)
                 {
+                    if (limit / width < (Broken?.Share ?? 1))
+                    {
+                        Broken = (string.Concat(word.Select(piece => piece.Text)).Trim(), Math.Max(limit / width, 0.01f));
+                    }
+
                     line = BreakWord(word, line, left);
                     index += count;
                     continue;

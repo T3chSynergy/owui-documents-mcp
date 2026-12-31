@@ -278,7 +278,6 @@ public sealed class DesignTests(ServerFixture server) : IClassFixture<ServerFixt
     [InlineData("""{"design": {"background": {"color": "text", "gradient": ["000000", "111111"]}}}""", "design.background has color and gradient")]
     [InlineData("""{"change_backgrounds": [{"slides": "1"}]}""", "change_backgrounds[0] has nothing to show")]
     [InlineData("""{"change_backgrounds": [{"slides": "9", "color": "text"}]}""", "9")]
-    [InlineData("""{"slide_size": "4:3", "replace": {"a": "b"}}""", "this tool cannot change the size of an existing presentation")]
     public async Task Mistakes_are_explained(string call, string hint)
     {
         var arguments = JsonNode.Parse(call)!;

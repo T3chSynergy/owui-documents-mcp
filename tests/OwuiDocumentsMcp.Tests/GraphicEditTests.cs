@@ -105,7 +105,7 @@ public sealed class GraphicEditTests(ServerFixture server) : IClassFixture<Serve
         static string Box(string id, int left, string texts) =>
             $"<dsp:sp modelId=\"{Id(id)}\"><dsp:nvSpPr><dsp:cNvPr id=\"0\" name=\"\"/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x=\"{left}\" y=\"0\"/><a:ext cx=\"1800000\" cy=\"900000\"/></a:xfrm>"
             + $"<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></dsp:spPr><dsp:style><a:lnRef idx=\"2\"><a:schemeClr val=\"lt1\"/></a:lnRef><a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"lt1\"/></a:fontRef></dsp:style>"
-            + $"<dsp:txBody>{Body(texts)}</dsp:txBody></dsp:sp>";
+            + $"<dsp:txBody>{Body(texts)}</dsp:txBody><dsp:txXfrm><a:off x=\"{left + 100000}\" y=\"0\"/><a:ext cx=\"1600000\" cy=\"900000\"/></dsp:txXfrm></dsp:sp>";
 
         var spaces = $"xmlns:dgm=\"{D}\" xmlns:a=\"{A}\" xmlns:dsp=\"{Dsp}\" xmlns:r=\"{Ns.R}\"";
         var folder = owner[..(owner.IndexOf('/', StringComparison.Ordinal) + 1)] + "diagrams/";
@@ -186,6 +186,18 @@ public sealed class GraphicEditTests(ServerFixture server) : IClassFixture<Serve
         Assert.Equal(points.Count, points.Distinct().Count());
         Assert.All(data.Root.Descendants(D + "cxn"), link => Assert.True(points.Contains(link.Get("srcId")) && points.Contains(link.Get("destId"))));
         Assert.Equal(6 + 1 + (2 * 6) + 6, points.Count); // Felder, Wurzel, Übergänge und Formen, nichts bleibt übrig.
+    }
+
+    [Fact]
+    public async Task Smartart_follows_another_slide_size()
+    {
+        var (package, _, _) = await EditAsync("pptx", Slide(), """{"slide_size": "4:3"}""");
+        var shapes = package.Tree("ppt/diagrams/drawing1.xml").Descendants(Dsp + "sp").ToList();
+        Assert.Equal([(0, 1_350_000), (1_500_000, 1_350_000), (3_000_000, 1_350_000)], shapes.Select(shape => Place(shape.Descendants(A + "xfrm").Single())));
+        // Der Text hat eine eigene Fläche und seine eigene Größe.
+        Assert.Equal([(75_000, 1_200_000), (1_575_000, 1_200_000), (3_075_000, 1_200_000)], shapes.Select(shape => Place(shape.Element(Dsp + "txXfrm")!)));
+        Assert.All(shapes.Descendants(A + "rPr"), look => Assert.Equal(1500, look.Int("sz")));
+        static (long, long) Place(XElement transform) => (transform.Element(A + "off").Long("x"), transform.Element(A + "ext").Long("cx"));
     }
 
     [Fact]

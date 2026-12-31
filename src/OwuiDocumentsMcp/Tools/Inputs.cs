@@ -231,7 +231,7 @@ internal sealed class CreatePptxInput
         + "Keep the design of a template from list_templates unless the user asks for another one")]
     public DesignInput? Design { get; init; }
 
-    [Description("Only for a new presentation without `template`. A template brings its own size")]
+    [Description("New presentations are 16:9. With `template` it converts the whole file, only if the user asks for it. Pictures keep their proportions, `warnings` name what to rearrange")]
     [Choices("16:9", "4:3")]
     public string? SlideSize { get; init; }
 

@@ -25,7 +25,7 @@ internal sealed class SlidePainter : IDisposable
     private const int MaxHints = 10;
 
     /// <summary>Text darf seinen Rahmen um so viel überragen, ohne dass es auffällt, in Punkt.</summary>
-    private const float Tolerance = 6;
+    internal const float Tolerance = 6;
 
     private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(15);
 
@@ -79,6 +79,9 @@ internal sealed class SlidePainter : IDisposable
         _size = new SKSize(Math.Clamp(deck.Width / EmuPerPoint, 36, 5000), Math.Clamp(deck.Height / EmuPerPoint, 36, 5000));
         _scale = Longest / Math.Max(_size.Width, _size.Height);
     }
+
+    /// <summary>Texte der zuletzt gezeichneten Folie, die nicht in ihre Form passen.</summary>
+    public List<Tight> Texts { get; } = [];
 
     /// <summary>Schriften der Präsentation, die es auf dem Server nicht gibt.</summary>
     public IReadOnlyCollection<string> MissingFonts => _fonts.Missing;
@@ -200,6 +203,7 @@ internal sealed class SlidePainter : IDisposable
     {
         _number = number;
         _hints.Clear();
+        Texts.Clear();
         _canvas = canvas;
         _base = canvas.TotalMatrix;
         _brush = new Brush(_canvas, Package, _images) { SkipsPictures = _seen is not null };
@@ -610,6 +614,11 @@ internal sealed class SlidePainter : IDisposable
             Link(spot, frame.Sheet.Part, id);
         }
 
+        if (Math.Max(area.Height, 0) * columns is var room && (flow.Height > room || flow.Broken is not null))
+        {
+            Texts.Add(new Tight(shape, flow.Height, room, fit?.Name.LocalName == "spAutoFit", flow.Broken));
+        }
+
         // Ein Rahmen, der mit dem Text wächst, fällt nur auf, wenn der Text den Rand der Folie erreicht.
         var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
         if (flow.Height > space + Tolerance)
@@ -783,7 +792,13 @@ internal sealed class SlidePainter : IDisposable
     private void DrawTable(Shape shape, XElement table, SKSize size, Frame frame)
     {
         var styles = Package.Related(_deck.Main, "tableStyles").FirstOrDefault() is { } part ? Package.Tree(part) : null;
-        var height = new TablePainter(_brush, _fonts, frame.Sheet, styles, _deck.Root.Element(Ns.P + "defaultTextStyle"), Number).Draw(table);
+        var painter = new TablePainter(_brush, _fonts, frame.Sheet, styles, _deck.Root.Element(Ns.P + "defaultTextStyle"), Number);
+        var height = painter.Draw(table);
+        if (painter.Broken is { } word)
+        {
+            Texts.Add(new Tight(shape, height, height, Grows: true, word));
+        }
+
         // Eine Tabelle ist so breit wie ihre Spalten und so hoch wie ihr Text, auch wenn ihr Rahmen kleiner ist.
         var width = table.Element(Ns.A + "tblGrid")?.Elements(Ns.A + "gridCol").Sum(column => Math.Clamp(column.Long("w"), 0, 100_000_000) / EmuPerPoint) ?? 0;
         Mark(new SKRect(0, 0, Math.Max(size.Width, width), Math.Max(size.Height, height)));
@@ -832,3 +847,11 @@ internal sealed record Sheet(string Part, XElement Root, Theme Theme);
 /// <param name="Hidden">Ausgeblendete Folien, die im PDF fehlen.</param>
 /// <param name="MissingFonts">Schriften, für die eine ähnliche eingesprungen ist.</param>
 internal sealed record PdfFile(byte[] Data, IReadOnlyList<(int Slide, string Hint)> Hints, IReadOnlyList<int> Hidden, IReadOnlyList<string> MissingFonts);
+
+/// <summary>Ein Text, der nicht in seine Form passt.</summary>
+/// <param name="Shape">Die Form.</param>
+/// <param name="Need">Die Höhe, die der Text braucht, in Punkt.</param>
+/// <param name="Room">Die Höhe, die er hat, in Punkt.</param>
+/// <param name="Grows">Ob der Rahmen mit dem Text wächst.</param>
+/// <param name="Broken">Ein Wort, das mitten darin umbricht, und welcher Anteil davon in die Zeile passt.</param>
+internal sealed record Tight(Shape Shape, float Need, float Room, bool Grows, (string Word, float Share)? Broken = null);

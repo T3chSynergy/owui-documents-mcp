@@ -23,6 +23,9 @@ mit Docker.
   Server trägt sie ins Design der Datei ein. Diagramme, Tabellen und Texte wechseln mit und bleiben bearbeitbar. Einzelne
   Folien bekommen auf Wunsch einen eigenen Hintergrund, Formen eine eigene Farbe. Neue Präsentationen sind im Format 16:9
   oder 4:3.
+- **Folienformat wechseln.** Aus 16:9 wird 4:3 oder umgekehrt. Der Server passt Master, Layouts und Folien an. Bilder und
+  Logos verzerren sich dabei nicht. Was nicht mehr passt oder sich überlappt, nennt er dem Modell, das die Folien dann
+  neu aufteilt und sich ansieht.
 - **Als PDF ausgeben.** Auf Wunsch legt der Server zur Präsentation ein PDF ab, auch von einer vorhandenen Datei. Text
   lässt sich darin suchen und kopieren, Links funktionieren. PowerPoint braucht der Server dafür nicht.
 - **Vorlagen anwenden.** Eine Vorlage kommt aus dem Vorlagenordner des Servers oder als Datei aus dem Chat.
@@ -194,8 +197,12 @@ Alternativ hängt man eine Datei an den Chat an und bittet das Modell, sie als V
   eingetragene Farben, etwa in Logos, folgen dem Design nicht. Der Server nennt sie dem Modell, und es kann sie gezielt
   ersetzen. Auch Text, der danach schlecht zu lesen ist, nennt er. Das Design einer Hausvorlage soll das Modell nur
   ändern, wenn man es ausdrücklich verlangt. Der Server weist darauf hin, verhindert es aber nicht.
-- **PowerPoint bearbeiten:** Das Format und das Layout vorhandener Folien ändert das Modell nicht, Notizen nur über das
-  Ersetzen von Wörtern. Mit einer Vorlage gilt deren Format.
+- **PowerPoint bearbeiten:** Welches Layout eine vorhandene Folie verwendet, ändert das Modell nicht, Notizen nur über
+  das Ersetzen von Wörtern. Mit einer Vorlage gilt deren Format, solange man kein anderes verlangt.
+- **Folienformat wechseln:** Es gibt 16:9 und 4:3. Die Höhe der Folien bleibt gleich, nur die Breite ändert sich. Bilder,
+  die bis an den Rand reichen, beschneidet der Server, statt sie zu verzerren. Steht darin Text, kann er am Rand
+  abgeschnitten sein. Wird die Folie schmaler, verkleinert der Server Text um höchstens 30 %, damit er passt. Wie eine
+  volle Folie danach aufgeteilt ist, entscheidet das Modell. Man sollte das Ergebnis durchsehen.
 - **Excel gestalten:** Es gibt Zahlenformate, Spaltenbreiten und sechs feste Formate wie Kopfzeile oder Summe. Freie
   Farben und Rahmen, verbundene Zellen, bedingte Formate, Eingaberegeln und Namen legt das Modell nicht an. Es sortiert
   nicht und kopiert kein Blatt. Ein vorhandenes Diagramm löscht es nur zusammen mit seinem Blatt.
