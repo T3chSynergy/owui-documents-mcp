@@ -6,18 +6,11 @@ using SkiaSharp;
 namespace OwuiDocumentsMcp.PowerPoint.Drawing;
 
 /// <summary>Füllt Flächen und zieht Linien, wie es Elemente wie a:solidFill, a:gradFill und a:ln beschreiben.</summary>
-internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
+internal sealed class Brush(SKCanvas canvas, Package package, ImageCache images)
 {
     private const float EmuPerPoint = 12_700;
 
-    /// <summary>Bilder werden nur so groß gelesen, wie eine Folie sie höchstens zeigt.</summary>
-    private const int LongestImage = 2048;
-    private const long MaxImagePixels = 60_000_000;
-
     private static readonly HashSet<string> Fills = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
-
-    private readonly Dictionary<string, (SKImage Image, SKSize Size)?> _images = [];
-    private long _pixels;
 
     public SKCanvas Canvas => canvas;
 
@@ -26,16 +19,6 @@ internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
 
     /// <summary>Zum Messen einer Folie braucht es die Bilder nicht. Sie zu laden kostet die meiste Zeit.</summary>
     public bool SkipsPictures { get; init; }
-
-    public void Dispose()
-    {
-        foreach (var image in _images.Values)
-        {
-            image?.Image.Dispose();
-        }
-
-        _images.Clear();
-    }
 
     /// <summary>Die Füllung in einem Element. Ein Verlauf ohne Farben meint den aus der Formatvorlage und zählt nicht.</summary>
     public static XElement? FillIn(XElement? holder) =>
@@ -240,8 +223,9 @@ internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
             return;
         }
 
-        if (Image(relation.Target) is not var (image, natural))
+        if (images.Load(relation.Target) is not var (image, natural))
         {
+            Unreadable.Add(Path.GetFileName(relation.Target));
             using var gray = new SKPaint { Color = new SKColor(0xD9, 0xD9, 0xD9) };
             canvas.DrawRect(area, gray);
             return;
@@ -310,33 +294,4 @@ internal sealed class Brush(SKCanvas canvas, Package package) : IDisposable
         area.Top + (area.Height * sides.Int("t") / 100_000f),
         area.Right - (area.Width * sides.Int("r") / 100_000f),
         area.Bottom - (area.Height * sides.Int("b") / 100_000f));
-
-    /// <summary>Ein Bild mit seiner natürlichen Größe in Punkt.</summary>
-    private (SKImage Image, SKSize Size)? Image(string part)
-    {
-        if (_images.TryGetValue(part, out var known))
-        {
-            return known;
-        }
-
-        try
-        {
-            var data = package.Read(part);
-            using var bitmap = PictureConverter.Load(data, LongestImage);
-            var size = ImageInfo.TryRead(data) is { } info ? new SKSize(info.WidthEmu / EmuPerPoint, info.HeightEmu / EmuPerPoint) : new SKSize(bitmap.Width * 0.75f, bitmap.Height * 0.75f);
-            if (_pixels > MaxImagePixels)
-            {
-                Dispose();
-                _pixels = 0;
-            }
-
-            _pixels += (long)bitmap.Width * bitmap.Height;
-            return _images[part] = (SKImage.FromBitmap(bitmap), size);
-        }
-        catch (DocumentException)
-        {
-            Unreadable.Add(Path.GetFileName(part));
-            return _images[part] = null;
-        }
-    }
 }

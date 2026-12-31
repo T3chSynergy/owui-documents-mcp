@@ -105,7 +105,10 @@ internal sealed partial class TextFlow
     }
 
     /// <summary>Wo die Zeilen mit welcher Farbe stehen, um sie mit dem Hintergrund zu vergleichen. Text mit eigener Markierung fehlt.</summary>
-    public IEnumerable<(SKRect Area, SKColor Color, int Letters)> Colors(SKRect area, int columns, float gap)
+    public IEnumerable<(SKRect Area, SKColor Color, int Letters)> Colors(SKRect area, int columns, float gap) =>
+        Parts(area, columns, gap).Where(entry => !entry.Part.IsSpace && entry.Part.Look.Back is null).Select(entry => (entry.Area, entry.Part.Look.Color, entry.Part.Text.Length));
+
+    private IEnumerable<(SKRect Area, Part Part)> Parts(SKRect area, int columns, float gap)
     {
         foreach (var (line, left, top, width) in Placed(area, columns, gap))
         {
@@ -113,15 +116,15 @@ internal sealed partial class TextFlow
             var x = left + line.Left + (line.Align switch { "ctr" => free / 2, "r" => free, _ => 0 });
             foreach (var part in line.Parts)
             {
-                if (!part.IsSpace && part.Look.Back is null)
-                {
-                    yield return (new SKRect(x, top, x + part.Width, top + line.Height), part.Look.Color, part.Text.Length);
-                }
-
+                yield return (new SKRect(x, top, x + part.Width, top + line.Height), part);
                 x += part.Width;
             }
         }
     }
+
+    /// <summary>Wo Text mit einem Link steht, mit der Nummer des Verweises.</summary>
+    public IEnumerable<(SKRect Area, string Id)> Links(SKRect area, int columns, float gap) =>
+        Parts(area, columns, gap).Where(entry => entry.Part.Look.Link is not null).Select(entry => (entry.Area, entry.Part.Look.Link!));
 
     /// <summary>
     /// Die Fläche, die der Text bedeckt, wenn er ab der Oberkante der Fläche steht. Mit den Schriften auf dem Rechner der
@@ -401,14 +404,15 @@ internal sealed partial class TextFlow
         var raise = Math.Clamp(Number(First("baseline"), 0) / 100_000, -1, 1);
         var (bold, italic) = (First("b") is "1" or "true", First("i") is "1" or "true");
         var face = _fonts.Face(_style.Theme.Font(Child("latin")?.Get("typeface")) ?? _style.Theme.Font("+mn-lt") ?? "Arial", bold, italic);
-        var link = own?.Element(Ns.A + "hlinkClick") is not null && own.Element(Ns.A + "hlinkClick")!.Get(Ns.R + "id") is { Length: > 0 };
+        var link = own?.Element(Ns.A + "hlinkClick")?.Get(Ns.R + "id") is { Length: > 0 } id ? id : null;
         var fill = sources.Select(Brush.FillIn).FirstOrDefault(node => node is not null);
         return new Look(
             _fonts.Font(face, raise == 0 ? size : size * 0.66f),
-            link ? _style.Theme.Named("hlink") : Brush.Color(fill, _style.Theme) ?? _style.Theme.Named("tx1"))
+            link is not null ? _style.Theme.Named("hlink") : Brush.Color(fill, _style.Theme) ?? _style.Theme.Named("tx1"))
         {
             IsBold = bold,
-            Underline = link || First("u") is not (null or "none"),
+            Link = link,
+            Underline = link is not null || First("u") is not (null or "none"),
             Strike = First("strike") is not (null or "noStrike"),
             Capitals = First("cap"),
             Raise = size * raise,
@@ -572,6 +576,9 @@ internal sealed partial class TextFlow
         public float Spacing { get; init; }
 
         public SKColor? Back { get; init; }
+
+        /// <summary>Nummer des Verweises, auf den ein Klick führt.</summary>
+        public string? Link { get; init; }
     }
 
     private sealed record Part(string Text, Look Look, float Width)

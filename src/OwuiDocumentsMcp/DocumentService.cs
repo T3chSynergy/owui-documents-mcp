@@ -19,6 +19,12 @@ internal sealed class DocumentResult(byte[] data)
 {
     public byte[] Data => data;
 
+    /// <summary>Auf Wunsch dieselbe Präsentation als PDF.</summary>
+    public byte[]? Pdf { get; set; }
+
+    /// <summary>Ob nur ein PDF entstehen sollte. Data ist dann leer.</summary>
+    public bool IsPdfOnly => Pdf is not null && data.Length == 0;
+
     public JsonObject Details { get; } = [];
 
     public void Note(string key, IEnumerable<string> texts)
@@ -495,7 +501,15 @@ internal static class DocumentService
         var fills = input.Values is { Count: > 0 } || input.Replace is { Count: > 0 };
         if (slides.Count == 0 && !fills && !changesSlides && (input.Design is null || source is null))
         {
-            throw new DocumentException("Pass `slides`, or together with `template` for example `design`, `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`.");
+            if (input.Pdf && source is not null)
+            {
+                // Ohne Änderung wäre die neue Präsentation nur eine Kopie.
+                var only = new DocumentResult([]);
+                AddPdf(only, new Presentation(Prepare(source, OfficeKind.Pptx)), input.Title ?? source.File.Name);
+                return only;
+            }
+
+            throw new DocumentException("Pass `slides`, or together with `template` for example `design`, `change_shapes`, `add_shapes`, `copy_slides`, `delete_slides`, `slide_order`, `replace` or `values`. To export an existing presentation, pass `template` and `pdf`.");
         }
 
         ExpectSource(source, fills, "`values` and `replace` need a `template` in which they are filled in.");
@@ -655,10 +669,44 @@ internal static class DocumentService
 
         var result = new DocumentResult(editor.Save(input.Title ?? (source is null ? slides[0].Title : null)));
         ReportFilling(result, values, replaced);
+        if (input.Pdf)
+        {
+            try
+            {
+                AddPdf(result, editor.Deck, input.Title ?? OfficeFile.OutputName(input.Filename, OfficeKind.Pptx));
+            }
+            catch (DocumentException problem)
+            {
+                // Die Präsentation selbst ist fertig und soll nicht verloren gehen.
+                editor.Warnings.Add($"The presentation is stored, but there is no PDF: {problem.Message}");
+            }
+        }
+
         result.Note("added_shapes", addedShapes);
         result.Note("notes", notes.Concat(editor.Notes).Distinct());
         result.Note("warnings", editor.Warnings.Distinct());
         return result;
+    }
+
+    private static void AddPdf(DocumentResult result, Presentation deck, string title)
+    {
+        const int most = 20;
+        using var painter = new SlidePainter(deck);
+        var pdf = painter.Pdf(title);
+        result.Pdf = pdf.Data;
+        var notes = new List<string> { "The PDF is drawn without PowerPoint. Layout, colors, text, tables and charts are close to PowerPoint, most effects are missing. Text can be searched." };
+        if (pdf.MissingFonts.Count > 0)
+        {
+            notes.Add($"Fonts not installed on this server: {string.Join(", ", pdf.MissingFonts)}. The PDF uses a similar font, so line breaks can differ. Tell the user.");
+        }
+
+        if (pdf.Hidden.Count > 0)
+        {
+            notes.Add($"Hidden slides are not in the PDF: {string.Join(", ", pdf.Hidden)}.");
+        }
+
+        notes.AddRange(pdf.Hints.GroupBy(entry => entry.Hint, entry => entry.Slide).Take(most).Select(same => $"Slide {string.Join(", ", same)}: {same.Key}"));
+        result.Note("pdf_notes", notes);
     }
 
     private static void ApplyDesign(DeckDesign design, Backgrounds backgrounds, DesignInput input)

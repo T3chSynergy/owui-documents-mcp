@@ -27,7 +27,7 @@ Betrieb und Arbeitsweise folgen dem Schwesterprojekt
 | Werkzeuge, wie das Modell sie sieht | `src/OwuiDocumentsMcp/Tools/` |
 | Lesen und Schreiben der Formate | `src/OwuiDocumentsMcp/Excel/`, `Word/`, `PowerPoint/`, gemeinsam: `Office/` |
 | Mermaid und SVG zeichnen, Bilder für das Modell umwandeln | `src/OwuiDocumentsMcp/Images/` |
-| Folien als Bild zeichnen | `src/OwuiDocumentsMcp/PowerPoint/Drawing/`, Formen: `Resources/shapes.xml` |
+| Folien als Bild oder PDF zeichnen | `src/OwuiDocumentsMcp/PowerPoint/Drawing/`, Formen: `Resources/shapes.xml` |
 | Zugriff auf Open WebUI | `src/OwuiDocumentsMcp/OpenWebUi/` |
 | Installation unter Windows | `deploy/windows/` (Windows PowerShell 5.1) |
 | Docker-Image | `Dockerfile`, `deploy/docker/` (Schriften, Beispiel für Docker Compose) |

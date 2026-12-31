@@ -29,6 +29,12 @@ internal sealed class SlidePainter : IDisposable
 
     private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(15);
 
+    /// <summary>Ein PDF enthält alle Folien und darf länger dauern.</summary>
+    private static readonly TimeSpan MaxPdfTime = TimeSpan.FromSeconds(60);
+
+    /// <summary>Fotos kommen als JPEG ins PDF. Verlustfrei wären sie um ein Vielfaches größer.</summary>
+    private const int PhotoQuality = 90;
+
     /// <summary>Unter diesem Kontrast ist Text kaum zu erkennen. Bewusst niedrig, damit zartes Grau in Vorlagen keine Meldung auslöst.</summary>
     private const double BarelyVisible = 2;
 
@@ -39,13 +45,21 @@ internal sealed class SlidePainter : IDisposable
 
     private readonly Presentation _deck;
     private readonly FontBook _fonts = new();
+    private readonly ImageCache _images;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private TimeSpan _maxTime = MaxTime;
     private float _scale;
     private double _minContrast = BarelyVisible;
     private readonly SKSize _size;
     private readonly List<string> _hints = [];
     private SKCanvas _canvas = null!;
     private Brush _brush = null!;
+
+    /// <summary>Wie die Zeichenfläche vor der ersten Form steht. In einem PDF ist das nicht dasselbe wie in einem Bild.</summary>
+    private SKMatrix _base;
+
+    /// <summary>In ein PDF kommen auch die Links. Ein Bild hat keine.</summary>
+    private bool _isPdf;
     private List<Sheet> _sheets = [];
     private int _number;
 
@@ -61,6 +75,7 @@ internal sealed class SlidePainter : IDisposable
     public SlidePainter(Presentation deck)
     {
         _deck = deck;
+        _images = new ImageCache(deck.Package);
         _size = new SKSize(Math.Clamp(deck.Width / EmuPerPoint, 36, 5000), Math.Clamp(deck.Height / EmuPerPoint, 36, 5000));
         _scale = Longest / Math.Max(_size.Width, _size.Height);
     }
@@ -73,7 +88,11 @@ internal sealed class SlidePainter : IDisposable
     /// <summary>Nummer, die auf der Folie steht. Die Zählung kann später als bei 1 beginnen.</summary>
     private int Number => _number + _deck.Root.Int("firstSlideNum", 1) - 1;
 
-    public void Dispose() => _fonts.Dispose();
+    public void Dispose()
+    {
+        _images.Dispose();
+        _fonts.Dispose();
+    }
 
     /// <summary>Das Bild einer Folie und was daran auffällt, z. B. Text, der nicht in seinen Rahmen passt.</summary>
     public (Picture Picture, IReadOnlyList<string> Hints) Draw(int number)
@@ -93,6 +112,43 @@ internal sealed class SlidePainter : IDisposable
         }
 
         return (PictureConverter.Encode($"slide{number}", surface), [.. _hints]);
+    }
+
+    /// <summary>
+    /// Alle Folien als PDF, eine Seite je Folie, ohne ausgeblendete. Text bleibt Text: Er lässt sich suchen und kopieren,
+    /// und Links funktionieren.
+    /// </summary>
+    /// <param name="title">Titel in den Eigenschaften der Datei.</param>
+    public PdfFile Pdf(string title)
+    {
+        var wanted = Enumerable.Range(1, _deck.Slides.Count).ToLookup(number => Package.Tree(_deck.Slides[number - 1]).Flag("show", fallback: true));
+        if (!wanted[true].Any())
+        {
+            throw new DocumentException("A PDF needs at least one slide that is not hidden.");
+        }
+
+        (_maxTime, _isPdf) = (MaxPdfTime, true);
+        _clock.Restart();
+        var hints = new List<(int Slide, string Hint)>();
+        using var file = new MemoryStream();
+        using var white = new SKPaint { Color = SKColors.White };
+        using (var document = SKDocument.CreatePdf(file, new SKDocumentPdfMetadata { Title = title, Creator = "owui-documents-mcp", EncodingQuality = PhotoQuality })
+            ?? throw new DocumentException("The PDF cannot be created."))
+        {
+            foreach (var number in wanted[true])
+            {
+                // Ohne eigenes Weiß ist die Seite in manchen Programmen durchsichtig.
+                var canvas = document.BeginPage(_size.Width, _size.Height);
+                canvas.DrawRect(new SKRect(0, 0, _size.Width, _size.Height), white);
+                Paint(number, canvas);
+                hints.AddRange(_hints.Select(hint => (number, hint)));
+                document.EndPage();
+            }
+
+            document.Close();
+        }
+
+        return new PdfFile(file.ToArray(), hints, [.. wanted[false]], [.. _fonts.Missing]);
     }
 
     /// <summary>Text einer Folie, der sich kaum von dem abhebt, was hinter ihm liegt. Dafür genügt ein kleines Bild.</summary>
@@ -145,31 +201,30 @@ internal sealed class SlidePainter : IDisposable
         _number = number;
         _hints.Clear();
         _canvas = canvas;
-        using (_brush = new Brush(_canvas, Package) { SkipsPictures = _seen is not null })
+        _base = canvas.TotalMatrix;
+        _brush = new Brush(_canvas, Package, _images) { SkipsPictures = _seen is not null };
+        var slide = _deck.Slides[number - 1];
+        var layout = _deck.LayoutOf(slide);
+        var sheets = _sheets = Sheets(slide, layout);
+        if (_seen is null)
         {
-            var slide = _deck.Slides[number - 1];
-            var layout = _deck.LayoutOf(slide);
-            var sheets = _sheets = Sheets(slide, layout);
-            if (_seen is null)
-            {
-                DrawBackground(sheets);
-            }
+            DrawBackground(sheets);
+        }
 
-            // Von hinten nach vorn. Platzhalter von Master und Layout sind nur Muster und bleiben unsichtbar.
-            // showMasterSp="0" blendet alles aus, was dahinter liegt.
-            foreach (var sheet in Enumerable.Reverse(sheets.Take(sheets.FindIndex(sheet => !sheet.Root.Flag("showMasterSp", fallback: true)) is >= 0 and var last ? last + 1 : sheets.Count)))
+        // Von hinten nach vorn. Platzhalter von Master und Layout sind nur Muster und bleiben unsichtbar.
+        // showMasterSp="0" blendet alles aus, was dahinter liegt.
+        foreach (var sheet in Enumerable.Reverse(sheets.Take(sheets.FindIndex(sheet => !sheet.Root.Flag("showMasterSp", fallback: true)) is >= 0 and var last ? last + 1 : sheets.Count)))
+        {
+            foreach (var shape in Shapes(Presentation.Tree(sheet.Root)).Where(shape => sheet.Part == slide || shape.Placeholder is null))
             {
-                foreach (var shape in Shapes(Presentation.Tree(sheet.Root)).Where(shape => sheet.Part == slide || shape.Placeholder is null))
-                {
-                    _whole = shape;
-                    DrawShape(shape, new Frame(sheet, layout));
-                }
+                _whole = shape;
+                DrawShape(shape, new Frame(sheet, layout));
             }
+        }
 
-            if (_brush.Unreadable.Count > 0)
-            {
-                Hint($"gray box instead of {string.Join(", ", _brush.Unreadable)}, this image format cannot be drawn here");
-            }
+        if (_brush.Unreadable.Count > 0)
+        {
+            Hint($"gray box instead of {string.Join(", ", _brush.Unreadable)}, this image format cannot be drawn here");
         }
     }
 
@@ -244,7 +299,7 @@ internal sealed class SlidePainter : IDisposable
     {
         using var _ = new SKAutoCanvasRestore(_canvas);
         _canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
-        _canvas.SetMatrix(SKMatrix.CreateScale(_scale, _scale));
+        _canvas.SetMatrix(_base);
         DrawBackground(_sheets);
     }
 
@@ -275,9 +330,11 @@ internal sealed class SlidePainter : IDisposable
 
     private void DrawShape(Shape shape, Frame frame)
     {
-        if (_seen is null && _clock.Elapsed > MaxTime)
+        if (_seen is null && _clock.Elapsed > _maxTime)
         {
-            throw new DocumentException($"Drawing slide {_number} takes too long. Use read_pptx instead.");
+            throw new DocumentException(_isPdf
+                ? $"The PDF takes too long, it stopped at slide {_number}. Delete slides or split the presentation, or leave out `pdf`."
+                : $"Drawing slide {_number} takes too long. Use read_pptx instead.");
         }
 
         if (shape.IsEmptyPlaceholder)
@@ -548,12 +605,26 @@ internal sealed class SlidePainter : IDisposable
         var place = new SKRect(area.Left, top, area.Right, Math.Max(area.Bottom, top));
         CompareColors(shape, flow.Colors(place, columns, gap));
         flow.Draw(_canvas, place, columns, gap);
+        foreach (var (spot, id) in _isPdf ? flow.Links(place, columns, gap) : [])
+        {
+            Link(spot, frame.Sheet.Part, id);
+        }
+
         // Ein Rahmen, der mit dem Text wächst, fällt nur auf, wenn der Text den Rand der Folie erreicht.
         var space = fit?.Name.LocalName == "spAutoFit" ? _size.Height - Tolerance : Math.Max(area.Height, 0) * columns;
         if (flow.Height > space + Tolerance)
         {
             // Die Formen in der Zeichnung eines SmartArt haben keine Namen.
             Hint($"the text of {(shape.Name.Length > 0 ? $"\"{shape.Name}\"" : "a SmartArt box")} needs {Cm(flow.Height)} cm height, but there is room for {Cm(space)} cm");
+        }
+    }
+
+    /// <summary>Macht eine Fläche im PDF anklickbar. Links auf andere Folien und auf Dateien fehlen dort.</summary>
+    private void Link(SKRect area, string part, string? id)
+    {
+        if (Package.Relation(part, id) is { IsExternal: true } relation && Uri.TryCreate(relation.Target, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" or "mailto")
+        {
+            _canvas.DrawUrlAnnotation(area, address.AbsoluteUri);
         }
     }
 
@@ -754,3 +825,10 @@ internal sealed class SlidePainter : IDisposable
 
 /// <summary>Folie, Layout oder Master mit den Farben, die dort gelten.</summary>
 internal sealed record Sheet(string Part, XElement Root, Theme Theme);
+
+/// <summary>Eine Präsentation als PDF.</summary>
+/// <param name="Data">Die Datei.</param>
+/// <param name="Hints">Was an den Folien auffällt, z. B. Elemente, die sich nicht zeichnen lassen.</param>
+/// <param name="Hidden">Ausgeblendete Folien, die im PDF fehlen.</param>
+/// <param name="MissingFonts">Schriften, für die eine ähnliche eingesprungen ist.</param>
+internal sealed record PdfFile(byte[] Data, IReadOnlyList<(int Slide, string Hint)> Hints, IReadOnlyList<int> Hidden, IReadOnlyList<string> MissingFonts);
